@@ -104,7 +104,11 @@ jobs:
 
       - name: Refresh saved company boards
         env:
-          # Without it the scrape still runs; new postings are just left unlabelled.
+          # The classification provider: Gemini when AI_PROVIDER=gemini (the default
+          # path now), TypeSafe otherwise. Without a key the scrape still runs; new
+          # postings are just left unlabelled.
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           # Without it the JSearch phase is skipped and the lists carry portfolio
           # companies only.
@@ -170,6 +174,9 @@ jobs:
       # was wrong. S3 above keeps the AWS copy current so the cutover stays a DNS change
       # and nothing else. Delete this step once DNS points at CloudFront.
       - name: Deploy to Cloudflare Pages
+        # Optional: the worker only adds the deployed site's Auto-apply dispatch and
+        # analytics sync. A repo without Cloudflare credentials still deploys the site.
+        continue-on-error: true
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
