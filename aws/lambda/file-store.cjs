@@ -71,6 +71,10 @@ function s3Store(bucket, region) {
       }
       return true;
     },
+    async get(key) {
+      const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      return Buffer.from(await res.Body.transformToByteArray());
+    },
     async put(key, bytes, type) {
       await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: bytes, ContentType: type, ServerSideEncryption: "AES256" }));
     },
@@ -90,6 +94,9 @@ function dirStore(dir) {
     return p;
   };
   return {
+    async get(key) {
+      return fs.readFileSync(full(key));
+    },
     async put(key, bytes) {
       fs.mkdirSync(path.dirname(full(key)), { recursive: true });
       fs.writeFileSync(full(key), bytes);

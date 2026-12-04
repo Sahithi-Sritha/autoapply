@@ -25,9 +25,18 @@ test/artifacts/
 # Résumés used for scoring reviews (scripts/validate-matches.js) are personal.
 validation/resumes/
 
+# Auto-apply run artifacts: config.yaml is regenerated from profile.yaml + the
+# registry on every run, and data/ is the seen-jobs state the workflow commits back.
+autoapply/config.yaml
+autoapply/data/
+
 # Database exports: they contain visitor names and countries.
 backups/
 
 # Local tooling.
 .DS_Store
 .claude/
+
+# Python bytecode.
+__pycache__/
+*.pyc

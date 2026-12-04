@@ -37,6 +37,7 @@ import {
 } from "../lib/match.js";
 import { annotate, clearMarks, coveredHeight, jumpTo, locate, marksEnabled, preservePosition, setMarksEnabled } from "../lib/jdMarks.js";
 import "../styles/match.css";
+import { TailorSection } from "./TailorResume.jsx";
 
 // shadcn's Spinner is a status region named "Loading". Here it sits beside words that
 // already say what is happening (inside a button, or a status line), so it is drawn
@@ -698,6 +699,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
             </div>
           </dialog>
         ) : null}
+        <TailorSection job={job} resumeId={current} score={score} />
       </div>
     );
   } else if (s.signedOut) {

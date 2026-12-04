@@ -27,7 +27,7 @@ const RESULTS_FILE = path.join(ROOT, "data", "results.json");
 const DESCRIPTIONS_FILE = path.join(ROOT, "data", "descriptions.json");
 
 const PAGES_DIR = path.join(ROOT, "web", "dist");
-const PAGES = ["index.html", "in.html", "firm.html", "firms.html", "about.html", "404.html"];
+const PAGES = ["index.html", "in.html", "firm.html", "firms.html", "applied.html", "about.html", "admin.html", "404.html"];
 
 // Content-hashed by Vite, so a file under assets/ never changes under the same URL.
 const HEADERS = "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n";
@@ -66,7 +66,7 @@ async function main() {
 
   // Same-origin dynamic account routes on the production Cloudflare Pages host.
   await fsp.copyFile(path.join(ROOT, 'deploy/pages-worker.mjs'), path.join(DIST, '_worker.js'));
-  await writeJson('_routes.json', { version: 1, include: ['/api/company-suggestions', '/api/auth/*', '/api/sync', '/api/sync/*', '/api/resumes', '/api/resumes/*', '/api/match', '/api/match/*'], exclude: [] });
+  await writeJson('_routes.json', { version: 1, include: ['/api/scrape', '/api/apply', '/api/company-suggestions', '/api/auth/*', '/api/sync', '/api/sync/*', '/api/resumes', '/api/resumes/*', '/api/match', '/api/match/*'], exclude: [] });
 
   // --- data ---
   // Which jobs have a description, so the job lists can mark them (see pipeline.js).

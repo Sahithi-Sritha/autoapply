@@ -1,0 +1,122 @@
+# ============================================================
+# Auto-apply profile — the human half of the integration.
+#
+# scripts/auto-apply workflow merges this with the company registry
+# the scraper maintains (autoapply/generate-config.py) to produce the
+# config.yaml alpha-hunt runs on. Fill in every field before enabling
+# the workflow. This file holds personal details, so it lives only in
+# a PRIVATE repo — same rule alpha-hunt itself sets.
+# ============================================================
+
+# ------------------------------------------------------------
+# WHO YOU ARE (sent with every application — must be true)
+# ------------------------------------------------------------
+applicant:
+  first_name: "Sahithi Sritha"
+  last_name: "Nagandla"
+  email: "sahithisritha01@gmail.com"
+  phone: "+91 9441527553"
+  linkedin_url: "https://www.linkedin.com/in/sahithi-sritha-1z/"
+  portfolio_url: ""
+  # Relative to autoapply/ when the workflow runs. Replace with your
+  # real resume; alpha-hunt uploads it to the ATS form.
+  resume_path: "resume.pdf"
+  cover_letter_path: ""
+
+# ------------------------------------------------------------
+# WHAT YOU'RE ELIGIBLE FOR
+# ------------------------------------------------------------
+# `level` filters companies by the site's own classification of their
+# postings (career: early | experienced | unclear). "any" keeps all.
+level: early
+
+# Which of the site's role buckets count as eligible: ai, robotics,
+# backend, infra, fullstack, frontend, data, security, mobile,
+# solutions, qa, swe. A company qualifies when a recent posting of
+# theirs falls in one of these.
+roles:
+  - ai
+  - backend
+  - infra
+  - fullstack
+  - data
+  - solutions
+  - swe
+
+# Countries to draw companies from: US, IN, or both.
+countries: ["US", "IN"]
+
+# How many companies (ranked by recent matching postings) to hand to
+# alpha-hunt. Each becomes a live board fetch every run.
+max_companies: 50
+
+# ------------------------------------------------------------
+# ALPHA-HUNT'S OWN TITLE FILTER (per job, at run time)
+# ------------------------------------------------------------
+# Jobs must match one keyword in the title and none of the excludes.
+keywords:
+  - "Software Engineer"
+  - "Software Development Engineer"
+  - "SDE"
+  - "Backend Engineer"
+  - "Backend Developer"
+  - "Platform Engineer"
+  - "AI Engineer"
+  - "Machine Learning Engineer"
+  - "ML Engineer"
+  - "AI/ML Engineer"
+  - "LLM Engineer"
+  - "Forward Deployed Engineer"
+  - "Solutions Engineer"
+  - "Data Engineer"
+  - "Infrastructure Engineer"
+  - "Cloud Engineer"
+  - "Full Stack Engineer"
+  - "Full-stack Engineer"
+
+exclude_keywords:
+  - "Director"
+  - "Vice President"
+  - "VP "
+  - "Chief"
+  - "CTO"
+  - "Head of"
+  - "Sales"
+  - "Support Engineer"
+  - "Technical Support"
+  - "Recruiter"
+
+locations:
+  - "Remote"
+  - "Bengaluru"
+  - "Bangalore"
+  - "Hyderabad"
+  - "Pune"
+  - "Mumbai"
+  - "Chennai"
+  - "Delhi"
+  - "Noida"
+  - "Gurgaon"
+  - "Gurugram"
+  - "Remote US"
+
+# ------------------------------------------------------------
+# BEHAVIOUR
+# ------------------------------------------------------------
+settings:
+  # Keep this false: alpha-hunt submits only when every required field
+  # can be answered from your details + qa.yaml, and asks you to finish
+  # anything else by hand. Raising it lets it guess — don't.
+  auto_submit_only_if_fully_answered: false
+  max_applications_per_run: 5
+  max_broad_notifications_per_run: 8
+  max_broad_notifications_per_day: 25
+
+# ------------------------------------------------------------
+# BROAD SEARCH (notify-only; needs a free Adzuna key)
+# ------------------------------------------------------------
+broad_search:
+  enabled: false
+  adzuna_country: "in"
+  results_per_search: 20
+  max_days_old: 2

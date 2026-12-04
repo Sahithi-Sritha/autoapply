@@ -278,3 +278,60 @@ ALTER TABLE company_suggestions
     company_name IS NOT NULL OR submitted_url IS NOT NULL OR NULLIF(btrim(notes), '') IS NOT NULL
   );
 CREATE INDEX IF NOT EXISTS idx_company_suggestions_created ON company_suggestions (created_at DESC);
+
+-- ============================================================
+-- Auto-apply: per-job tailored resumes, applicant profiles, notifications.
+-- ============================================================
+
+-- What the person told the site about themselves, so the form filler can apply as
+-- them without the details living in the repo (profile.yaml was single-user). One
+-- row per account; auto_apply gates the scheduled runner, min_score gates each job.
+CREATE TABLE IF NOT EXISTS apply_profiles (
+  account_id    TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+  first_name    TEXT,
+  last_name     TEXT,
+  email         TEXT,
+  phone         TEXT,
+  linkedin_url  TEXT,
+  portfolio_url TEXT,
+  roles         JSONB NOT NULL DEFAULT '[]',   -- eligible role buckets, as profile.yaml keeps them
+  level         TEXT,                          -- early | experienced | any
+  auto_apply    BOOLEAN NOT NULL DEFAULT FALSE,
+  min_score     SMALLINT NOT NULL DEFAULT 70,  -- apply at/above this fit score, notify below it
+  updated_at    BIGINT NOT NULL
+);
+
+-- One tailored resume per (account, job, base resume): the account's own uploaded
+-- resume with the posting's keywords woven into its existing lines — nothing else
+-- changed. file_key points at the rendered PDF in the same private store the
+-- original resumes use (file-store.cjs); body is the tailored text the model wrote.
+CREATE TABLE IF NOT EXISTS tailored_resumes (
+  account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+  job_id     TEXT NOT NULL,
+  resume_id  TEXT NOT NULL REFERENCES resumes (id) ON DELETE CASCADE,
+  file_key   TEXT,
+  body       TEXT NOT NULL,
+  keywords   JSONB NOT NULL DEFAULT '[]',      -- every keyword that was woven in
+  score      SMALLINT,                         -- the fit score the decision used
+  decision   TEXT NOT NULL DEFAULT 'pending',  -- pending | applied | skipped | needs_review
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, job_id, resume_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tailored_job ON tailored_resumes (job_id);
+
+-- Anything the automation wants to tell the person about: a job skipped for fit (with
+-- what to change), an application sent, a form that needs their answer. Read in the
+-- dashboard; read_at marks it seen.
+CREATE TABLE IF NOT EXISTS notifications (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,                    -- fit_warning | applied | needs_review | info
+  job_id     TEXT,
+  job_url    TEXT,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  read_at    BIGINT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications (account_id, created_at DESC);

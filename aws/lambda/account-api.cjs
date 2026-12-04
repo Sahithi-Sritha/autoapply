@@ -4,6 +4,9 @@ const { createAccountStore } = require('./account-store.cjs');
 const { createUsageStore, isUnlimited } = require('./usage-store.cjs');
 const { verifyGoogleIdToken } = require('./google-id.cjs');
 const { createFileStore, readUpload, keyFor } = require('./file-store.cjs');
+const { createStore: createApplyStore, poolFromEnv: poolFromEnvApply } = require('./apply-store.cjs');
+const tailor = require('../../shared/tailor');
+const { renderPdf } = require('./pdf.cjs');
 const { toPlainText } = require('../../shared/description');
 const jev = require('../../shared/jev');
 
@@ -25,6 +28,8 @@ function createAccountApi({ getDescription, env = process.env }) {
   const usageStore = () => usage || (usage = createUsageStore(db(), env));
   let files = null;
   const fileStore = () => (files === null ? (files = createFileStore(env) || false) : files) || null;
+  let applies = null;
+  const applyStore = () => applies || (applies = createApplyStore(db()));
   const httpError = (status, message) => Object.assign(new Error(message), { status });
 
   function readBody(req, limit = MAX_BODY) {
@@ -82,7 +87,7 @@ function createAccountApi({ getDescription, env = process.env }) {
       if (stored && !stored.stale) return stored;
     }
     const resume = await store.body(account.id, resumeId); // also proves the resume is theirs
-    if (!env.TYPESAFE_API_KEY) throw httpError(503, "Resume matching is not configured on this server.");
+    if (!jev.apiKeyFor(env)) throw httpError(503, "Resume matching is not configured on this server.");
     if (toPlainText(job.html).length < 80) throw httpError(422, "This job has no description to compare against.");
 
     // A ceiling on paid calls per clock hour, so a stuck loop or a busy afternoon cannot
@@ -229,6 +234,91 @@ function createAccountApi({ getDescription, env = process.env }) {
       return [200, { feedback: await matchStore().reviewMatch(account.id, await readBody(req)) }];
     }
     if (route === "/api/match" && m === "POST") return [200, await handleMatch(account, await readBody(req))];
+
+    // ---- auto-apply: profile, tailoring, notifications ---------------------
+    if (route === "/api/apply-profile" && m === "GET") return [200, { profile: await applyStore().getProfile(account.id) }];
+    if (route === "/api/apply-profile" && m === "PUT") return [200, { profile: await applyStore().putProfile(account.id, await readBody(req)) }];
+
+    if (route === "/api/notifications" && m === "GET") {
+      const url = new URL(req.url, "http://x");
+      const notifications = await applyStore().listNotifications(account.id, { unreadOnly: url.searchParams.get("unread") === "1" });
+      return [200, { notifications, unread: notifications.filter((n) => !n.read).length }];
+    }
+    if (route === "/api/notifications/read" && m === "POST") {
+      return [200, await applyStore().markRead(account.id, (await readBody(req))?.ids)];
+    }
+
+    // Tailor the account's chosen resume for one job: weave the posting's keywords
+    // into the resume's own lines, keep the PDF, and apply the fit gate. A poor fit
+    // is stored and notified, never papered over.
+    if (route === "/api/tailor" && m === "POST") {
+      const b = await readBody(req);
+      const jobId = String(b?.job || "");
+      const resumeId = String(b?.resume || "");
+      const title = typeof b?.title === "string" ? b.title.slice(0, 300) : "";
+      const company = typeof b?.company === "string" ? b.company.slice(0, 200) : "";
+      const job = await jobDescription(jobId);
+      const text = toPlainText(job.html);
+      if (text.length < 80) throw httpError(422, "This job has no description to tailor against.");
+      const resumeBody = await matchStore().body(account.id, resumeId);
+      // The fit verdict comes from the stored assessment; tailoring never runs blind.
+      const assessment = await matchStore().getMatch(account.id, resumeId, jobId, { rubric: jev.RUBRIC_VERSION, descHash: job.hash });
+      if (!assessment || assessment.stale) throw httpError(409, "Analyze the resume for this job first — the fit decision needs a current score.");
+      const profile = await applyStore().getProfile(account.id);
+      const minScore = profile?.minScore || 70;
+      const decision = tailor.fitDecision(assessment, minScore);
+      if (!decision.apply) {
+        // No model call for a job the gate already refused — record and tell the person.
+        const weak = (assessment.findings || []).filter((f) => f.status !== "shown" && f.kind !== "preferred");
+        const changes = (decision.missing || weak.map((f) => f.text)).slice(0, 6).map((t) => `• ${t}`).join("\n");
+        await applyStore().putTailored(account.id, { jobId, resumeId, body: resumeBody, keywords: [], score: decision.score, decision: "skipped" });
+        await applyStore().notify(account.id, {
+          kind: "fit_warning", jobId,
+          title: `Skipped: ${title || jobId} — fit ${decision.score ?? "?"}/100`,
+          body: `This posting was not auto-applied to. Before applying by hand, address:\n${changes || "the gaps listed in the resume match analysis."}`,
+        });
+        return [200, { tailored: await applyStore().getTailored(account.id, jobId, resumeId), decision, minScore }];
+      }
+      const keywords = tailor.keywordsFor(assessment);
+      const out = await tailor.tailor(resumeBody, { title, company, text }, keywords);
+      let fileKey = null;
+      const files2 = fileStore();
+      if (files2) {
+        fileKey = applyStore().tailoredKey(account.id, jobId, resumeId);
+        await files2.put(fileKey, renderPdf(out.body), "application/pdf");
+      }
+      const verdict = decision.apply ? "pending" : "skipped";
+      const savedRow = await applyStore().putTailored(account.id, {
+        jobId, resumeId, body: out.body, keywords: out.added.length ? out.added : keywords,
+        score: decision.score, decision: verdict, fileKey,
+      });
+      if (!decision.apply) {
+        const weak = (assessment.findings || []).filter((f) => f.status !== "shown" && f.kind !== "preferred");
+        const changes = (decision.missing || weak.map((f) => f.text)).slice(0, 6).map((t) => `• ${t}`).join("\n");
+        await applyStore().notify(account.id, {
+          kind: "fit_warning", jobId,
+          title: `Skipped: ${title || jobId} — fit ${decision.score ?? "?"}/100`,
+          body: `This posting was not auto-applied to. Before applying by hand, address:\n${changes || "the gaps listed in the resume match analysis."}`,
+        });
+      }
+      return [200, {
+        tailored: { ...savedRow, added: out.added, notes: out.notes },
+        decision, minScore,
+      }];
+    }
+
+    // The tailored PDF itself, only to its own account.
+    if (route === "/api/tailor/file" && m === "GET") {
+      const url = new URL(req.url, "http://x");
+      const jobId = url.searchParams.get("job") || "";
+      const resumeId = url.searchParams.get("resume") || "";
+      const row = await applyStore().getTailored(account.id, jobId, resumeId);
+      if (!row?.fileKey) throw httpError(404, "No tailored resume file for that job yet.");
+      const files3 = fileStore();
+      if (!files3) throw httpError(503, "File storage is not configured on this server.");
+      const bytes = await files3.get(row.fileKey);
+      return [200, bytes, { "content-type": "application/pdf", "content-disposition": `inline; filename="tailored-${jobId}.pdf"` }];
+    }
     throw httpError(404, "Not found.");
   }
 

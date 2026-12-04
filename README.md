@@ -44,6 +44,8 @@ docs/       the change log and the database diagram.
 config/     companies.json: reviewed bootstrap company identities, no job content.
             india-portfolio.json: Indian portfolio websites and the careers systems
             first found on them, which seed state.portfolio.
+autoapply/ the auto-apply lane: alpha-hunt (vendored, MIT) driven by a company list
+            generated from the registry; see autoapply/README.md.
 data/       not in git: the durable scraper-state.json registry and last successful
             postings, latest results/descriptions, and the Jev classification cache.
 ```
@@ -75,6 +77,86 @@ scripts/refresh.js --status     # last few runs, dispatch nothing
 ```
 
 It fires `workflow_dispatch` on `.github/workflows/deploy.yml`. Needs `gh auth login`.
+
+The same two things — start a run, watch the recent ones — are on the scrape dashboard
+at `admin.html` (not linked from the public navigation). Deployed, its "Scrape now"
+dispatches the workflow through the Pages worker, which needs three environment
+variables set on the Pages project: `GH_REPO` ("owner/repo"), `GH_SCRAPE_TOKEN` (a
+token with `actions:write`) and `SCRAPE_ADMIN_KEY` (the key the page asks for; kept in
+the browser's localStorage only). Locally, the dev server answers `/api/scrape` by
+running `node scraper/scrape.js --jobs-only` on this machine instead, logging to
+`data/scrape-dev.log`.
+
+## Sign-in with Google
+
+Sign-in is optional: without it the lists, filters and saved jobs still work, in the
+browser only. With it, opened/saved jobs and filters, resumes and their match results
+belong to an account instead, kept in Postgres — and the Applied page can tell whose
+applications these are.
+
+The only setting is the **Google web client ID**. There is no client secret and no
+redirect URI: the page runs Google's Identity Services script, Google hands it a signed
+ID token, and the Lambda verifies that token's audience against the same client ID
+(`aws/lambda/google-id.cjs`). `GET /api/auth/config` hands the ID to the page; when it
+is absent the header simply draws no account button.
+
+### The ID itself
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials) pick (or
+   create) a project, then **Credentials → Create credentials → OAuth client ID → Web
+   application**.
+2. Under **Authorized JavaScript origins** add every address the site is served from —
+   an origin is scheme + host + port, with no path and no trailing slash:
+
+   ```
+   http://localhost:4173
+   http://localhost:5173
+   https://jobs.ypatodkar.com
+   ```
+
+   Skip `localhost:5173` if you only open the built site on :4173. A missing origin is the
+   usual cause of "The given origin is not allowed for the given client ID".
+3. Leave **Authorized redirect URIs** empty.
+4. The OAuth consent screen must exist (External is fine, and "Testing" works while the
+   only users are you — add yourself under **Test users**).
+
+### Locally
+
+```sh
+# .env, beside GOOGLE_CLIENT_ID, TYPESAFE_API_KEY and the PGHOST..PGDATABASE block
+GOOGLE_CLIENT_ID=1234567890-abc123.apps.googleusercontent.com
+```
+
+Then restart `node scripts/dev-server.js` — it reads `.env` at start, not per request —
+and open <http://localhost:4173>: the account button appears once `/api/auth/config`
+answers with the ID. The token is verified server-side, so a page run from `:5173`
+through Vite's proxy works too; only the origin list above has to include it.
+
+Accounts also need Postgres (`findjobs_dev`, schema in `aws/schema.sql`, credentials in
+`.env`). Without it the config still answers and sign-in fails on the first write.
+
+### Deployed
+
+Set the same variable on the Lambda. `update-function-configuration` replaces the whole
+environment map, so read it back first and add the one key:
+
+```sh
+aws lambda get-function-configuration --region us-east-1 --function-name find-jobs-api \
+  --query 'Environment.Variables' --output json > /tmp/env.json
+jq '.GOOGLE_CLIENT_ID = "1234567890-abc123.apps.googleusercontent.com"' /tmp/env.json > /tmp/env.new.json
+aws lambda update-function-configuration --region us-east-1 --function-name find-jobs-api \
+  --environment "Variables=$(jq -c . /tmp/env.new.json)"
+aws lambda wait function-updated --region us-east-1 --function-name find-jobs-api
+```
+
+Check it answered before believing it:
+
+```sh
+curl -s https://jobs.ypatodkar.com/api/auth/config   # {"clientId":"1234567890-abc123…"}
+```
+
+The site's own domain must already be in the origin list, and `SITE_ORIGIN` on the Lambda
+must match it — that is what the session cookie's CORS/`Secure` rules are built from.
 
 ## Deploy
 
@@ -114,6 +196,11 @@ winter. GitHub disables cron workflows after 60 days without a push.
 - `in.html`: roles in India, from `api/in/all-jobs.json`, with a Company HQ filter
   (India / United States / Other) that starts with all three ticked, and no salary
   filter (its floors are in dollars).
+- `applied.html`: every posting the auto-apply bot has sent, or stopped on, and how far
+  each has got — a four-step track (submitted, screening, interviewing, offer) with a
+  status you can move by hand as replies arrive. The list is `data/applied.json`, kept by
+  the machine running the bot (`scripts/dev-server.js` writes a row whenever `/api/apply`
+  finishes); deployed, the worker answers `501` and the page says where the list lives.
 
 Filters combine with AND across filters and OR within one, and each offers only values
 that still return roles under the others, with counts. The URL describes the view, so
@@ -145,6 +232,9 @@ a filtered list can be shared; saved filters can be shared as a `?f=` link.
    retain dated evidence until another source is added.
 5. **Classification** (`scraper/classify.js`): new postings go to Jev in batches of
    30. Content-based cached labels apply to both portfolio and independent companies.
+   The model provider is switchable: `AI_PROVIDER=gemini` sends the same typed
+   questions through Google's Gemini API (`shared/gemini.js`, key
+   `GEMINI_API_KEY`) instead of TypeSafe's, and cached answers never cross providers.
 6. **India** (`scraper/india.js`, `scraper/portfolio.js`): every board and company is
    read for India as well as the US, and a role in both gets a row in each list (the
    US row keeps its id). Indian portfolios are read weekly for each company's website;
@@ -154,6 +244,13 @@ a filtered list can be shared; saved filters can be shared as a `?f=` link.
    for India alone, so nothing they add reaches the US list. Where a company is based
    (`hq`) is the country most of its openings are in; a `.in` website settles it, and
    with no openings to go by, an Indian investor's company counts as Indian.
+7. **JSearch** (`scraper/jsearch.js`): when `JSEARCH_API_KEY` is set (RapidAPI), three
+   queries read the public job boards — LinkedIn, Indeed, Glassdoor, ZipRecruiter —
+   for recent early-career postings the portfolios never reach. Rows are filtered
+   through the same role and city matchers, keyed as `acme_jsearch_<posting id>`, and
+   merged into `directJobs`; where an ATS board lists the same opening, the ATS row
+   wins. Missing key, a failed query or a rate limit skips or trims the phase without
+   failing the scrape, and the summary lands in `results.jsearch`.
 
 The CLI supports separate operations:
 

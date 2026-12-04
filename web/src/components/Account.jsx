@@ -1,7 +1,7 @@
 // Google's sign-in button, the account menu in the header, and the popup that asks for
 // sign-in before a resume upload.
 import { useEffect, useRef, useState } from "react";
-import { LogOutIcon, XIcon } from "lucide-react";
+import { FileCheck2Icon, LogOutIcon, XIcon } from "lucide-react";
 import { cn } from "cn";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { closeResumeSignIn, onButtonThemeChange, renderGoogleButton, signOut, useAuth } from "../lib/auth.js";
 import { Tip } from "./HeaderExtras.jsx";
+import { ApplySettingsDialog } from "./ApplySettings.jsx";
+import { Settings2Icon } from "lucide-react";
 
 /**
  * Google's own button, drawn by GIS into a host element and redrawn when the theme changes.
@@ -59,10 +61,11 @@ function Face({ account, className }) {
 }
 
 /**
- * The header's #account-slot. Signed out: Google's round icon button, in a box the size
- * of the header's other icon buttons. Signed in: the face, opening a menu with the
- * account and Sign out. Without sign-in on this server (a static host), or when
- * Google's script cannot load, nothing.
+ * The header's #account-slot. Signed out: a labelled "Sign in with Google" button from
+ * md up, the round icon below that (a phone row has no room for the words, and the icon
+ * still carries an accessible name). Signed in: the face, opening a menu with the
+ * account, Applied jobs and Sign out. Without sign-in on this server (a static host),
+ * or when Google's script cannot load, nothing.
  */
 export function AccountSlot() {
   const { enabled, account } = useAuth();
@@ -70,8 +73,14 @@ export function AccountSlot() {
   let body = null;
   if (enabled && !account) {
     body = (
-      <GoogleButton quiet className="account-signin flex min-h-8 min-w-8 items-center justify-center"
-        id="account-signin" options={{ type: "icon", shape: "circle", size: "medium" }} />
+      <>
+        {/* Two drawings of the same GIS button: the words where there is room for them,
+            the icon-only one under md. Both stay quiet if Google's script is blocked. */}
+        <GoogleButton quiet className="account-signin hidden md:flex md:items-center"
+          id="account-signin" options={{ type: "standard", text: "signin_with", shape: "pill", size: "medium" }} />
+        <GoogleButton quiet className="account-signin-icon flex min-h-8 min-w-8 items-center justify-center md:hidden"
+          id="account-signin-icon" options={{ type: "icon", shape: "circle", size: "medium" }} />
+      </>
     );
   } else if (enabled && account) {
     body = (
@@ -95,6 +104,12 @@ export function AccountSlot() {
             Your resumes, scores, saved jobs, opened jobs and saved filters are kept on this account.
           </p>
           <DropdownMenuSeparator />
+          {/* The applied list is personal and per machine, but it belongs to this menu:
+              signed in or out, the way to it is the same click away. */}
+          <DropdownMenuItem className="account-applied" id="account-applied" asChild>
+            <a href="applied.html"><FileCheck2Icon aria-hidden="true" />Applied jobs</a>
+          </DropdownMenuItem>
+          <ApplySettingsItem />
           <DropdownMenuItem className="account-signout" id="account-signout" onSelect={signOut}>
             <LogOutIcon aria-hidden="true" />Sign out
           </DropdownMenuItem>
@@ -112,6 +127,19 @@ export function AccountSlot() {
  * Closing (the button, Escape, a click outside, signing in) hands focus back to what
  * opened it, the Upload button.
  */
+/** "Auto-apply settings" menu item, opening the details dialog. */
+function ApplySettingsItem() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <DropdownMenuItem className="account-applysettings" id="account-applysettings" onSelect={(e) => { e.preventDefault(); setOpen(true); }}>
+        <Settings2Icon aria-hidden="true" />Auto-apply settings
+      </DropdownMenuItem>
+      <ApplySettingsDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
 export function ResumeSignInDialog() {
   const { signInOpen, error } = useAuth();
   const opener = useRef(null);

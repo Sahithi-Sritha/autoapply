@@ -1,6 +1,6 @@
 // The site header: one sticky row on every page.
 //
-// <SiteHeader active="jobs" | "investors" | "about" | null  country="US" | "IN" | null  account={true}  counter={true} />
+// <SiteHeader active="jobs" | "investors" | "applied" | "about" | null  country="US" | "IN" | null  account={true}  counter={true} />
 //   active:  which nav item is the current page (marked aria-current="page").
 //   country: the country whose list this page shows (the jobs pages), or null on pages
 //            that are not a country's list; the switcher then shows the remembered
@@ -12,9 +12,9 @@
 //            instead, so passes counter={false}.
 //
 // Left: the logo (to the visitor's country list), the country switcher, and Jobs /
-// Investors / About. Right: the job-click counter (from sm up; a phone's row has no
-// room for it), Feedback, the theme toggle and the account. Under md the
-// three links fold into a menu at the right end and the switcher shortens to "US";
+// Investors / Applied / About. Right: the job-click counter (from sm up; a phone's
+// row has no room for it), Feedback, the theme toggle and the account. Under md
+// the four links fold into a menu at the right end and the switcher shortens to "US";
 // below 380 px the logo drops its wordmark, so the row never scrolls the page sideways.
 import { CompassIcon, MenuIcon } from "lucide-react";
 import { cn } from "cn";
@@ -29,6 +29,7 @@ import { Separator } from "@/components/ui/separator";
 import { CONTAINER } from "@/lib/layout.js";
 import { COUNTRIES, chosenCountry } from "@/lib/country.js";
 import { AccountSlot } from "./Account.jsx";
+import { NotificationsSlot } from "./Notifications.jsx";
 import { CountrySwitcher } from "./Country.jsx";
 import { Counter, Feedback, ThemeToggle, Tip } from "./HeaderExtras.jsx";
 
@@ -43,6 +44,7 @@ export default function SiteHeader({ active = null, country = null, account = tr
   const nav = [
     { key: "jobs", href: jobs, label: "Jobs" },
     { key: "investors", href: "firms.html", label: "Investors" },
+    { key: "applied", href: "applied.html", label: "Applied" },
     { key: "about", href: "about.html", label: "About" },
   ];
   const current = (key) => (key === active ? "page" : undefined);
@@ -75,7 +77,7 @@ export default function SiteHeader({ active = null, country = null, account = tr
           {counter ? <Counter className="mr-2 hidden sm:inline-flex" /> : null}
           <Feedback />
           <ThemeToggle />
-          {account ? <AccountSlot /> : null}
+          {account ? <><NotificationsSlot /><AccountSlot /></> : null}
           <DropdownMenu>
             <Tip label="Menu">
               <DropdownMenuTrigger asChild>

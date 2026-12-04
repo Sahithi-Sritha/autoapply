@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scrape dashboard — Find Jobs</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧭</text></svg>" />
+  <!-- An operator page, not content: keep every crawler away from it. -->
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="description" content="Operator dashboard: run and watch the job scrape." />
+
+  <meta name="theme-color" content="#fdfcf9" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0f0d0b" media="(prefers-color-scheme: dark)" />
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("vc-directory-theme"); } catch (e) {}
+      if (t !== "dark" && t !== "light") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+</head>
+<body>
+  <main class="flex min-h-dvh flex-col" id="main-content"></main>
+  <script type="module" src="/src/admin.jsx"></script>
+</body>
+</html>

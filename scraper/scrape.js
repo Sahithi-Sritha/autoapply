@@ -22,13 +22,14 @@ const DESCRIPTIONS_FILE = path.join(DATA, "descriptions.json");
 // with actions/cache, and losing it only means asking again (classify.js).
 const LABELS_FILE = path.join(DATA, "job-labels.json");
 
-// Reads TYPESAFE_API_KEY from .env for local runs; CI passes it as a secret.
+// Reads the scraper's keys from .env for local runs; CI passes them as secrets.
+const ENV_KEYS = ["TYPESAFE_API_KEY", "JSEARCH_API_KEY", "GEMINI_API_KEY", "AI_PROVIDER", "GEMINI_MODEL"];
 function loadKey() {
-  if (process.env.TYPESAFE_API_KEY) return;
+  if (ENV_KEYS.every((k) => process.env[k])) return;
   try {
     for (const line of fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/)) {
-      const m = /^\s*TYPESAFE_API_KEY\s*=\s*(.*?)\s*$/.exec(line);
-      if (m) process.env.TYPESAFE_API_KEY = m[1].replace(/^(["'])(.*)\1$/, "$2");
+      const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (m && ENV_KEYS.includes(m[1]) && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
     }
   } catch { /* no .env */ }
 }
@@ -108,6 +109,10 @@ async function refresh(state, args) {
       console.log(`Portfolios: ${data.firms} read, ${data.firmErrors.length} failed; ${data.resolved}/${data.checked} websites on a supported careers system; ${data.admitted} companies added.`);
     } else if (event === "progress" && data.phase === "ats" && data.done % 50 === 0) {
       console.log(`  companies ${data.done}/${data.total}…`);
+    } else if (event === "progress" && data.phase === "jsearch") {
+      console.log(`  JSearch: ${data.query}…`);
+    } else if (event === "done-jsearch") {
+      console.log(`JSearch: ${data.count} roles${data.errors.length ? `; ${data.errors.length} queries failed (${data.errors.join("; ")})` : ""}.`);
     } else if (event === "done") {
       const e = data.enrichment;
       console.log(

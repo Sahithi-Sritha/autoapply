@@ -6,6 +6,7 @@ const { resolveCareers } = require("./careers");
 const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, atsEntry, compactBoardJobs } = require("./registry");
 const { INDIA_PORTFOLIOS, isIndianFirm } = require("./india");
 const { discoverPortfolios } = require("./portfolio");
+const { fetchJsearch } = require("./jsearch");
 
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
@@ -273,6 +274,19 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     if (co.lastError) retained += jobs.length;
   }
   for (const firm of Object.values(results.firms)) firm.jobs = dedupe(firm.jobs);
+
+  // JSearch: public postings from the big job boards, for companies no portfolio
+  // reaches. They join directJobs so the all-jobs payloads carry them like any other
+  // source; mergeJobs prefers an ATS row over them when both list the same opening.
+  // Skipped when the key is missing, when the caller asked for discovery only, or when
+  // a test injected its own boards without a fetchJsearch of its own.
+  const wantJsearch = !options.discoveryOnly && options.jsearch !== false && (options.fetchJsearch || !options.boards);
+  const jsearch = wantJsearch
+    ? await (options.fetchJsearch || fetchJsearch)({ onEvent, now }).catch((err) => ({ status: "error", reason: err.message, jobs: [] }))
+    : { status: "skipped", reason: "not requested", jobs: [] };
+  results.jsearch = { status: jsearch.status, reason: jsearch.reason || null, count: jsearch.jobs?.length || 0 };
+  if (jsearch.jobs?.length) results.directJobs.push(...jsearch.jobs);
+
   results.directJobs = dedupe(results.directJobs);
   results.enrichment = {
     companies: active.filter((c) => c.key).length,

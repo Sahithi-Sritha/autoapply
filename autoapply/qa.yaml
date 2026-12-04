@@ -1,0 +1,23 @@
+# Answers alpha-hunt matches against employer questions. `match` phrases are
+# matched (case-insensitive) against the question text; `answer` is what gets
+# typed. Fill in the two Apex questions below, then add entries as you hit new
+# questions in needs-review pings.
+#
+# NEVER put an answer here that you want a human to decide — anything matched
+# here is submitted automatically, unread by anyone but the bot.
+
+- match:
+    - "us person"
+    - "export controls"
+    - "citizen, green card holder"
+  answer: "<YES or NO — are you a US Person? If NO, do not apply to this role>"
+
+- match:
+    - "why are you interested in working at"
+    - "why do you want to work at"
+    - "why apex"
+  answer: "<2-3 genuine sentences about why Apex Space specifically>"
+
+- match:
+  - are you currently in bangalore and willing to work on-site
+  answer: not in bangalore but willing to relocate and work on site

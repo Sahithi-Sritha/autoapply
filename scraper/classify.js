@@ -18,11 +18,13 @@
 // and only a real edit to the posting asks again. Server-side only, like jev.js.
 
 const crypto = require("crypto");
-const { post, MODEL } = require("../shared/jev");
+const { post, MODEL, PROVIDER_TAG } = require("../shared/jev");
 const { toPlainText } = require("../shared/description");
 
 // Bump when the questions or the excerpt change, so stored answers are asked again.
-const RUBRIC_VERSION = "job-class-v1";
+// The provider tag keeps a Jev-cached answer from ever being reused by Gemini, or the
+// other way round: same questions, different judge.
+const RUBRIC_VERSION = "job-class-v1" + PROVIDER_TAG;
 const BATCH = 30;
 const EXCERPT_CHARS = 1500;
 

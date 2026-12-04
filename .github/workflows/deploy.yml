@@ -106,6 +106,9 @@ jobs:
         env:
           # Without it the scrape still runs; new postings are just left unlabelled.
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Without it the JSearch phase is skipped and the lists carry portfolio
+          # companies only.
+          JSEARCH_API_KEY: ${{ secrets.JSEARCH_API_KEY }}
         run: node scraper/scrape.js --jobs-only
 
       - name: Save company registry

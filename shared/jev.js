@@ -21,11 +21,21 @@
 
 const { extractRequirements } = require("./requirements");
 const { toPlainText } = require("./description");
+const gemini = require("./gemini");
 
-const MODEL = "jev-1.13.0";
+// The model provider: "jev" (TypeSafe AI, the default) or "gemini" (Google's API
+// behind the same request shape — see gemini.js). Chosen by AI_PROVIDER, read once:
+// a running server does not switch providers mid-life, and the rubric version below
+// keeps a stored answer from one provider being reused by the other.
+const PROVIDER = (process.env.AI_PROVIDER || "jev").trim().toLowerCase() || "jev";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+const PROVIDER_TAG = PROVIDER === "gemini" ? "+gemini" : "";
+
+const MODEL = PROVIDER === "gemini" ? GEMINI_MODEL : "jev-1.13.0";
 // v1 three overall scores; v2 added a strength line; v3 per-requirement findings;
-// v4 quotes from up to 100 resume lines instead of 40.
-const RUBRIC_VERSION = "resume-fit-v4";
+// v4 quotes from up to 100 resume lines instead of 40. The provider tag keeps a
+// stored assessment from one provider from ever being reused by the other.
+const RUBRIC_VERSION = "resume-fit-v4" + PROVIDER_TAG;
 const ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 
 const RESUME_BYTES = 16000;
@@ -50,6 +60,12 @@ const STATUS = {
   unclear: "The resume does not provide enough evidence of this.",
   skip: "This item is not a requirement or responsibility of the candidate (company information, benefits, logistics, or similar).",
 };
+
+// The key the current provider needs. classify.js's cache is keyed on the rubric
+// version, which carries PROVIDER_TAG, so answers never cross providers.
+function apiKeyFor(env = process.env) {
+  return PROVIDER === "gemini" ? env.GEMINI_API_KEY : env.TYPESAFE_API_KEY;
+}
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
@@ -209,7 +225,7 @@ function parseAssessment(result, request) {
 }
 
 async function assess(resume, job, options = {}) {
-  const key = options.apiKey || process.env.TYPESAFE_API_KEY;
+  const key = options.apiKey || apiKeyFor();
   if (!key) throw fail(503, "Resume matching is not configured on this server.");
   const request = requestFor(resume, job, options.model || MODEL);
   if (!request.items.length) throw fail(422, "No requirements could be found in this job's description to compare against.");
@@ -221,6 +237,7 @@ async function assess(resume, job, options = {}) {
  * which asks Jev about many jobs at once rather than about one résumé.
  */
 async function post(body, options = {}) {
+  if ((options.provider || PROVIDER) === "gemini") return gemini.post(body, options);
   const key = options.apiKey || process.env.TYPESAFE_API_KEY;
   const fetcher = options.fetch || fetch;
   let response;
@@ -257,4 +274,4 @@ async function post(body, options = {}) {
   }
 }
 
-module.exports = { MODEL, RUBRIC_VERSION, STATUS, requestFor, parseAssessment, assess, post, resumeLines };
+module.exports = { MODEL, RUBRIC_VERSION, PROVIDER, PROVIDER_TAG, STATUS, apiKeyFor, requestFor, parseAssessment, assess, post, resumeLines };

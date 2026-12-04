@@ -1,0 +1,115 @@
+# Auto-apply: runs alpha-hunt against the companies this site's own scraper found.
+#
+# The company list is not hand-maintained: autoapply/generate-config.py reads the
+# company registry (data/scraper-state.json, restored from S3) and picks the
+# companies whose recent postings match autoapply/profile.yaml's roles and level.
+# alpha-hunt (autoapply/alpha-hunt, vendored from github.com/mr-ravi26/alpha-hunt,
+# MIT) then fetches those boards, and applies through Greenhouse/Lever/Ashby forms
+# only when every required field can be answered from autoapply/qa.yaml and the
+# profile — anything ambiguous is left for you, pinged on Telegram.
+#
+# Secrets it needs:
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID  — where submitted / needs-review pings go
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY — to restore the company registry
+#   ADZUNA_APP_ID, ADZUNA_APP_KEY (optional) — only for the notify-only broad search
+#
+# autoapply/qa.yaml and autoapply/resume.pdf are personal and live only in this
+# private repo; nothing here sends them anywhere but the ATS forms you apply to.
+
+name: Auto-apply
+
+on:
+  schedule:
+    # Every fifteen minutes. Each run first asks pick-new.py whether anything new
+    # appeared (cheap HTTP, no browser): fresh postings run the hunt, a dry run
+    # tops up from the broad search and otherwise just asks the site's scraper for
+    # more — Playwright is only installed when there is something to apply to.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      single_job_url:
+        description: "Apply to this one posting only (the per-job Auto-apply button)"
+        required: false
+        type: string
+      single_job_title:
+        description: "Posting title, for the notification"
+        required: false
+        type: string
+      single_job_company:
+        description: "Company name, for the notification"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-apply
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore company registry
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        run: node scripts/scraper-state.js restore
+
+      - name: Generate the company list from the registry
+        run: python3 autoapply/generate-config.py
+
+      - name: Is there anything new?
+        id: pick
+        env:
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+        run: python3 autoapply/pick-new.py
+
+      - name: Ask the site's scraper for fresh postings when both lanes are dry
+        if: steps.pick.outputs.scrape_requested == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" || echo "could not dispatch the scrape"
+
+      - name: Install alpha-hunt's dependencies (only when there is something to apply to)
+        if: steps.pick.outputs.new != '0'
+        run: |
+          pip install -r autoapply/alpha-hunt/requirements.txt
+          playwright install --with-deps chromium
+
+      - name: Run auto-apply
+        if: steps.pick.outputs.new != '0'
+        working-directory: autoapply
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+          APPLY_JOB_URL: ${{ inputs.single_job_url }}
+          APPLY_JOB_TITLE: ${{ inputs.single_job_title }}
+          APPLY_JOB_COMPANY: ${{ inputs.single_job_company }}
+        run: |
+          if [ -n "$APPLY_JOB_URL" ]; then
+            python apply-one.py
+          else
+            python alpha-hunt/src/main.py
+          fi
+
+      - name: Save what was already seen
+        if: steps.pick.outputs.new != '0' || steps.pick.outputs.scrape_requested == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f autoapply/data/seen_jobs.json autoapply/data/daily_counts.json
+          git diff --cached --quiet || git commit -m "auto-apply: update seen-jobs state [skip ci]"
+          git push

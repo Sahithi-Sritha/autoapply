@@ -1,0 +1,232 @@
+// Apply profiles, tailored resumes, and notifications, in Postgres (tables in
+// aws/schema.sql). Shared by the dev server and the Lambda, like match-store.cjs.
+//
+// Every read and write is scoped by the account id the session resolved to — knowing
+// a job id is not enough to read someone else's tailored resume or notifications.
+
+const crypto = require("crypto");
+const { Pool } = require("pg");
+
+const JOB_ID_RE = /^[\w.:-]{1,300}$/;
+const MAX_KEYWORDS = 40;
+const MAX_BODY = 60000;
+const MAX_NOTIFICATIONS = 100;
+const ROLES = ["ai", "robotics", "backend", "infra", "fullstack", "frontend", "data", "security", "mobile", "solutions", "qa", "swe"];
+const LEVELS = ["early", "experienced", "any"];
+
+function fail(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+function checkAccount(accountId) {
+  if (typeof accountId !== "string" || !accountId) throw fail(401, "Sign in first.");
+  return accountId;
+}
+const checkJob = (id) => {
+  if (typeof id !== "string" || !JOB_ID_RE.test(id)) throw fail(400, "A valid job is required.");
+  return id;
+};
+
+function poolFromEnv(env = process.env) {
+  return new Pool({
+    host: env.PGHOST || "localhost",
+    port: Number(env.PGPORT || 5432),
+    user: env.PGUSER || undefined,
+    password: env.PGPASSWORD || undefined,
+    database: env.PGDATABASE || "findjobs_dev",
+    ssl: env.PGSSL === "on" ? { rejectUnauthorized: false } : false,
+    max: 4,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 5000,
+  });
+}
+
+function createStore(pool) {
+  async function q(sql, params) {
+    try {
+      return await pool.query(sql, params);
+    } catch (err) {
+      if (err.status) throw err;
+      throw fail(503, "Storage is unavailable right now. Please try again shortly.");
+    }
+  }
+  const newId = (prefix) => prefix + crypto.randomBytes(12).toString("base64url");
+
+  return {
+    newId,
+
+    // ---- apply profile ----------------------------------------------------
+    async getProfile(accountId) {
+      const { rows } = await q("SELECT * FROM apply_profiles WHERE account_id = $1", [checkAccount(accountId)]);
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        firstName: r.first_name, lastName: r.last_name, email: r.email, phone: r.phone,
+        linkedinUrl: r.linkedin_url, portfolioUrl: r.portfolio_url,
+        roles: Array.isArray(r.roles) ? r.roles : [], level: r.level,
+        autoApply: !!r.auto_apply, minScore: Number(r.min_score) || 70,
+        updatedAt: Number(r.updated_at),
+      };
+    },
+
+    /** Validate and save. Fields not sent are left as they are (partial updates). */
+    async putProfile(accountId, b) {
+      const a = checkAccount(accountId);
+      const prev = (await this.getProfile(a)) || {};
+      const str = (v, n, prevValue) => {
+        if (v === undefined) return prevValue || null;
+        if (v === null || v === "") return null;
+        if (typeof v !== "string") throw fail(400, "Profile fields must be text.");
+        const t = v.trim();
+        return t ? t.slice(0, n) : null;
+      };
+      const url = (v, prevValue) => {
+        if (v === undefined) return prevValue || null;
+        if (v === null || v === "") return null;
+        if (typeof v !== "string") throw fail(400, "Profile links must be text.");
+        const t = v.trim();
+        if (!t) return null;
+        if (!/^https?:\/\/\S+\.\S+/.test(t) || t.length > 300) throw fail(400, "Profile links must be http(s) URLs.");
+        return t;
+      };
+      let roles = prev.roles || [];
+      if (b?.roles !== undefined) {
+        if (!Array.isArray(b.roles)) throw fail(400, "Roles must be a list.");
+        roles = [...new Set(b.roles.map((r) => String(r).toLowerCase().trim()))].filter((r) => ROLES.includes(r));
+      }
+      let level = prev.level || null;
+      if (b?.level !== undefined) {
+        const lv = b.level === null ? null : String(b.level).toLowerCase().trim();
+        if (lv && !LEVELS.includes(lv)) throw fail(400, `Level must be one of: ${LEVELS.join(", ")}.`);
+        level = lv;
+      }
+      let autoApply = prev.autoApply || false;
+      if (b?.auto_apply !== undefined) autoApply = !!b.auto_apply;
+      let minScore = prev.minScore || 70;
+      if (b?.min_score !== undefined) {
+        const n = Number(b.min_score);
+        if (!Number.isInteger(n) || n < 40 || n > 95) throw fail(400, "The minimum fit score must be between 40 and 95.");
+        minScore = n;
+      }
+      const row = {
+        first_name: str(b?.first_name, 80, prev.firstName),
+        last_name: str(b?.last_name, 80, prev.lastName),
+        email: str(b?.email, 200, prev.email),
+        phone: str(b?.phone, 40, prev.phone),
+        linkedin_url: url(b?.linkedin_url, prev.linkedinUrl),
+        portfolio_url: url(b?.portfolio_url, prev.portfolioUrl),
+        roles: JSON.stringify(roles),
+        level,
+        auto_apply: autoApply,
+        min_score: minScore,
+      };
+      if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) throw fail(400, "That email address does not look right.");
+      await q(
+        `INSERT INTO apply_profiles (account_id, first_name, last_name, email, phone, linkedin_url, portfolio_url, roles, level, auto_apply, min_score, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (account_id) DO UPDATE SET first_name=$2, last_name=$3, email=$4, phone=$5,
+           linkedin_url=$6, portfolio_url=$7, roles=$8, level=$9, auto_apply=$10, min_score=$11, updated_at=$12`,
+        [a, row.first_name, row.last_name, row.email, row.phone, row.linkedin_url, row.portfolio_url,
+         row.roles, row.level, row.auto_apply, row.min_score, Date.now()]
+      );
+      return this.getProfile(a);
+    },
+
+    // ---- tailored resumes -------------------------------------------------
+    async getTailored(accountId, jobId, resumeId) {
+      const { rows } = await q(
+        "SELECT * FROM tailored_resumes WHERE account_id = $1 AND job_id = $2 AND resume_id = $3",
+        [checkAccount(accountId), checkJob(jobId), String(resumeId)]
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        jobId: r.job_id, resumeId: r.resume_id, fileKey: r.file_key,
+        body: r.body, keywords: Array.isArray(r.keywords) ? r.keywords : [],
+        score: r.score == null ? null : Number(r.score), decision: r.decision,
+        createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+      };
+    },
+
+    async putTailored(accountId, { jobId, resumeId, body, keywords, score, decision, fileKey }) {
+      const a = checkAccount(accountId);
+      checkJob(jobId);
+      if (typeof body !== "string" || body.trim().length < 100) throw fail(400, "The tailored resume text is too short to keep.");
+      const kw = (Array.isArray(keywords) ? keywords : []).map((w) => String(w).slice(0, 60)).slice(0, MAX_KEYWORDS);
+      const now = Date.now();
+      await q(
+        `INSERT INTO tailored_resumes (account_id, job_id, resume_id, file_key, body, keywords, score, decision, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
+         ON CONFLICT (account_id, job_id, resume_id) DO UPDATE SET
+           file_key=EXCLUDED.file_key, body=EXCLUDED.body, keywords=EXCLUDED.keywords,
+           score=EXCLUDED.score, decision=EXCLUDED.decision, updated_at=EXCLUDED.updated_at`,
+        [a, jobId, String(resumeId), fileKey || null, body.trim().slice(0, MAX_BODY), JSON.stringify(kw),
+         Number.isFinite(Number(score)) ? Math.round(Number(score)) : null,
+         ["pending", "applied", "skipped", "needs_review"].includes(decision) ? decision : "pending", now]
+      );
+      return this.getTailored(a, jobId, resumeId);
+    },
+
+    async setDecision(accountId, jobId, resumeId, decision) {
+      if (!["pending", "applied", "skipped", "needs_review"].includes(decision)) throw fail(400, "Unknown decision.");
+      const { rows } = await q(
+        "UPDATE tailored_resumes SET decision = $4, updated_at = $5 WHERE account_id = $1 AND job_id = $2 AND resume_id = $3 RETURNING id",
+        [checkAccount(accountId), checkJob(jobId), String(resumeId), decision, Date.now()]
+      );
+      if (!rows.length) throw fail(404, "No tailored resume for that job yet.");
+      return { ok: true };
+    },
+
+    /** The file-store key for a tailored PDF, so the caller can read or delete it. */
+    tailoredKey: (accountId, jobId, resumeId) => `resumes/${checkAccount(accountId)}/tailored/${checkJob(jobId)}-${String(resumeId)}.pdf`,
+
+    // ---- notifications ----------------------------------------------------
+    async notify(accountId, { kind, jobId, jobUrl, title, body }) {
+      const a = checkAccount(accountId);
+      if (!["fit_warning", "applied", "needs_review", "info"].includes(kind)) throw fail(400, "Unknown notification kind.");
+      if (typeof title !== "string" || !title.trim()) throw fail(400, "A notification needs a title.");
+      if (typeof body !== "string" || !body.trim()) throw fail(400, "A notification needs a body.");
+      const id = newId("n_");
+      await q(
+        `INSERT INTO notifications (id, account_id, kind, job_id, job_url, title, body, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [id, a, kind, jobId ? checkJob(jobId) : null,
+         typeof jobUrl === "string" && /^https?:\/\//.test(jobUrl) ? jobUrl.slice(0, 2048) : null,
+         title.trim().slice(0, 300), body.trim().slice(0, 4000), Date.now()]
+      );
+      // Keep the box small: drop the oldest read rows past the cap.
+      await q(
+        `DELETE FROM notifications WHERE account_id = $1 AND id NOT IN (
+           SELECT id FROM notifications WHERE account_id = $1 ORDER BY created_at DESC LIMIT $2)`,
+        [a, MAX_NOTIFICATIONS]
+      );
+      return { id };
+    },
+
+    async listNotifications(accountId, { unreadOnly } = {}) {
+      const { rows } = await q(
+        `SELECT id, kind, job_id, job_url, title, body, read_at, created_at FROM notifications
+          WHERE account_id = $1 ${unreadOnly ? "AND read_at IS NULL" : ""}
+          ORDER BY created_at DESC LIMIT 100`,
+        [checkAccount(accountId)]
+      );
+      return rows.map((r) => ({
+        id: r.id, kind: r.kind, jobId: r.job_id, jobUrl: r.job_url,
+        title: r.title, body: r.body, read: r.read_at != null,
+        createdAt: Number(r.created_at),
+      }));
+    },
+
+    async markRead(accountId, ids) {
+      const a = checkAccount(accountId);
+      const list = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === "string" && id.length <= 40).slice(0, 100);
+      if (!list.length) return { ok: true, marked: 0 };
+      const { rowCount } = await q(
+        `UPDATE notifications SET read_at = $3 WHERE account_id = $1 AND read_at IS NULL AND id = ANY($2)`,
+        [a, list, Date.now()]
+      );
+      return { ok: true, marked: rowCount };
+    },
+  };
+}
+
+module.exports = { createStore, poolFromEnv, ROLES, LEVELS };

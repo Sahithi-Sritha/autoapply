@@ -34,7 +34,9 @@ import { ROLE_LABELS, compactPay, relativeDate } from "../lib/jobs.js";
 import { descriptionTree, loadDescription } from "../lib/descriptions.js";
 import { saved, useSaved } from "../lib/saved.js";
 import { withSource } from "../lib/outbound.js";
+import { toast } from "sonner";
 import { AcquiredNote } from "./JobRow.jsx";
+import AutoApplyReview from "./AutoApplyReview.jsx";
 // Loaded on its own (about 18 KB gzipped with the matching code), so the first page
 // load downloads less before the job list is fetched. JobsWorkspace warms it as soon as
 // the jobs land, so the card is normally there by the time a role is opened.
@@ -140,6 +142,88 @@ function ApplyLink({ job, compact = false }) {
   );
 }
 
+// The per-posting Auto-apply button: queues this one posting for alpha-hunt's form
+// filler and reports the outcome (submitted, or needs-review with the reason) as a
+// toast. Locally the dev server runs it on this machine; deployed, the worker
+// dispatches the Auto-apply workflow. Either way it acts under the site owner's
+// identity, so the deployment asks for the same admin key the dashboard uses and the
+// key is kept in localStorage. Only a refusal (401) makes it ask: the local dev server
+// needs no key, and a visitor without one still gets a clear refusal, not a silent one.
+//
+// A "needs_review" answer is a list of the questions the form asked; AutoApplyReview
+// shows them and writes the answers into autoapply/qa.yaml so the next run fills them.
+function AutoApplyButton({ job, compact = false }) {
+  if (!job.url) return null;
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(null); // the questions awaiting an answer
+
+  const post = (key) => fetch("api/apply", {
+    method: "POST",
+    headers: key ? { "content-type": "application/json", "x-admin-key": key } : { "content-type": "application/json" },
+    body: JSON.stringify({ url: job.url, title: job.title, company: job.company, id: job.job_id, resume: localStorage.getItem("find-jobs-active-resume") || "" }),
+  });
+
+  const onClick = async () => {
+    if (busy) return;
+    let key = "";
+    try { key = localStorage.getItem("vc-directory-admin-key") || ""; } catch { /* private mode */ }
+    setBusy(true);
+    try {
+      // Sent without a key first: a 401 means the deployment refused before doing
+      // anything, so it is safe to ask for the key and send the same posting again.
+      let r = await post(key);
+      if (r.status === 401) {
+        const entered = window.prompt("Admin key (the deployment's SCRAPE_ADMIN_KEY) — applications go out under the owner's account:");
+        if (!entered) return;
+        key = entered;
+        r = await post(key);
+      }
+      const body = await r.json().catch(() => ({}));
+      if (r.ok && body.status === "submitted") {
+        try { localStorage.setItem("vc-directory-admin-key", key); } catch { /* private mode */ }
+        toast.success(`Application submitted — ${body.company || job.company}`);
+      } else if (r.ok && body.status === "dry_run") {
+        try { localStorage.setItem("vc-directory-admin-key", key); } catch { /* private mode */ }
+        toast.info(`Dry run: form filled, nothing submitted. ${body.detail || ""}`);
+      } else if (r.ok && body.status === "needs_review") {
+        // Show what the form actually asked, and take the answers back into qa.yaml.
+        // Without a question list ("could not find submit button") there is nothing to
+        // answer, so the detail alone is the message.
+        if (Array.isArray(body.questions) && body.questions.length) setReview(body.questions);
+        else toast.warning(`Needs your review — ${body.detail || "the form had a field the bot could not fill"}`);
+      } else if (r.ok && body.queued) {
+        // Deployed: the workflow runs the filler in CI and reports on Telegram.
+        try { localStorage.setItem("vc-directory-admin-key", key); } catch { /* private mode */ }
+        toast.success("Application queued — the bot is filling this form now; Telegram reports the outcome.");
+      } else if (r.ok) {
+        try { localStorage.setItem("vc-directory-admin-key", key); } catch { /* private mode */ }
+        toast.warning(`Needs your review — ${body.detail || "the form had questions the bot would not guess"}`);
+      } else if (r.status === 401) {
+        try { localStorage.removeItem("vc-directory-admin-key"); } catch { /* private mode */ }
+        toast.error("Wrong admin key.");
+      } else {
+        toast.error(body.error || `The auto-apply could not be queued (${r.status}).`);
+      }
+    } catch {
+      toast.error("Could not reach the auto-apply API.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button variant="outline" size={compact ? "sm" : "default"} className="detail-autoapply" onClick={onClick} disabled={busy}
+        title="Fill and submit this application automatically (alpha-hunt)">
+        <Sparkles aria-hidden />
+        <span>Auto-apply{compact ? null : <span className="apply-more"> for me</span>}</span>
+      </Button>
+      <AutoApplyReview questions={review} job={job} onClose={() => setReview(null)}
+        onRetry={() => { setReview(null); onClick(); }} />
+    </>
+  );
+}
+
 // Only in the sheet: the header's says "Back to jobs", the slim bar's is the arrow alone.
 // The header's is the way out on a phone, so it keeps a 40px target.
 function BackButton({ onClose, compact = false }) {
@@ -158,15 +242,17 @@ function BackButton({ onClose, compact = false }) {
   );
 }
 
-// Where the role came from: the company's own job board, an investor's board, or a
-// saved role that has since left both.
+// Where the role came from: the company's own job board, an investor's board, the
+// public job boards via JSearch, or a saved role that has since left all of them.
 function SourceBadge({ job }) {
   const board = atsName(job.ats);
   const [label, title] = job.unlisted
     ? ["No longer listed", "Saved earlier; no longer on the job boards"]
-    : job.source === "ats"
-      ? [board || "Company board", `Fetched live from ${board || "the company"}'s job board`]
-      : ["VC board", "From the VC's portfolio board"];
+    : job.source === "jsearch"
+      ? ["JSearch", "Aggregated from the public job boards (LinkedIn, Indeed, Glassdoor) via JSearch"]
+      : job.source === "ats"
+        ? [board || "Company board", `Fetched live from ${board || "the company"}'s job board`]
+        : ["VC board", "From the VC's portfolio board"];
   return (
     <Badge variant="outline" title={title} className={cn("src-tag text-muted-foreground", job.source === "ats" && !job.unlisted && "ats")}>
       {label}
@@ -259,6 +345,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
           </div>
           <div className="detail-actions flex shrink-0 items-center gap-2">
             <SaveButton job={job} isSaved={isSaved} size="icon-sm" />
+            <AutoApplyButton job={job} compact />
             <ApplyLink job={job} compact />
           </div>
         </div>
@@ -286,6 +373,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
           <SourceBadge job={job} />
         </div>
         <div className="detail-actions mt-4 flex flex-wrap items-center gap-2">
+          <AutoApplyButton job={job} />
           <ApplyLink job={job} />
           <SaveButton job={job} isSaved={isSaved} />
         </div>
