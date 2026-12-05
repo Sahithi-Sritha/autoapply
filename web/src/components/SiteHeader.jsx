@@ -16,31 +16,28 @@
 // row has no room for it), Feedback, the theme toggle and the account. Under md
 // the four links fold into a menu at the right end and the switcher shortens to "US";
 // below 380 px the logo drops its wordmark, so the row never scrolls the page sideways.
-import { useEffect, useRef, useState } from "react";
-import { CompassIcon, MenuIcon, XIcon, GlobeIcon } from "lucide-react";
+import { useState } from "react";
+import { CompassIcon, FileCheck2Icon, LogInIcon, LogOutIcon, MenuIcon, Settings2Icon } from "lucide-react";
 import { cn } from "cn";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Sheet,
-  SheetContent,
-  SheetTrigger,
   SheetClose,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
 } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
 import { CONTAINER } from "@/lib/layout.js";
 import { COUNTRIES, chosenCountry } from "@/lib/country.js";
-import { AccountSlot } from "./Account.jsx";
+import { AccountSlot, GoogleButton } from "./Account.jsx";
+import { ApplySettingsDialog } from "./ApplySettings.jsx";
 import { NotificationsSlot } from "./Notifications.jsx";
 import { CountrySwitcher } from "./Country.jsx";
-import { Counter, Feedback, ThemeToggle, Tip } from "./HeaderExtras.jsx";
-import { useAuth } from "@/lib/auth.js";
-import { GoogleButton } from "./Account.jsx";
+import { Counter, Feedback, RefreshSite, ThemeToggle } from "./HeaderExtras.jsx";
+import { openSignIn, signOut, useAuth } from "@/lib/auth.js";
 
 /** The list a visitor means by "Jobs": this page's country, else the one they chose. */
 function listHref(country) {
@@ -48,8 +45,69 @@ function listHref(country) {
   return (COUNTRIES.find((c) => c.code === code) || COUNTRIES[0]).href;
 }
 
+function MobileAccountSection() {
+  const { enabled, account, configError } = useAuth();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  if (account) {
+    const initial = (account.name || account.email || "?").trim().charAt(0).toUpperCase();
+    return (
+      <div className="mt-2 border-t pt-3">
+        <div className="flex items-center gap-3 px-2 pb-2">
+          <Avatar className="size-9">
+            {account.picture ? <AvatarImage src={account.picture} alt="" referrerPolicy="no-referrer" /> : null}
+            <AvatarFallback className="text-xs font-medium text-foreground">{initial}</AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-foreground">{account.name || "Signed in"}</p>
+            <p className="truncate text-xs text-muted-foreground">{account.email}</p>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <SheetClose asChild>
+            <Button asChild variant="ghost" className="h-11 w-full justify-start">
+              <a href="applied.html"><FileCheck2Icon aria-hidden="true" />Applied jobs</a>
+            </Button>
+          </SheetClose>
+          <Button type="button" variant="ghost" className="h-11 w-full justify-start" onClick={() => setSettingsOpen(true)}>
+            <Settings2Icon aria-hidden="true" />Auto-apply settings
+          </Button>
+          <Button type="button" variant="ghost" className="h-11 w-full justify-start" onClick={signOut}>
+            <LogOutIcon aria-hidden="true" />Sign out
+          </Button>
+        </div>
+        <ApplySettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      </div>
+    );
+  }
+
+  if (enabled) {
+    return (
+      <div className="mt-2 border-t pt-3">
+        <GoogleButton
+          className="flex w-full justify-center"
+          options={{ type: "standard", text: "signin_with", shape: "pill", size: "large", width: 240 }}
+        />
+      </div>
+    );
+  }
+
+  if (configError) {
+    return (
+      <div className="mt-2 border-t pt-3">
+        <SheetClose asChild>
+          <Button type="button" variant="outline" className="h-11 w-full justify-start" onClick={openSignIn}>
+            <LogInIcon aria-hidden="true" />Sign in with Google
+          </Button>
+        </SheetClose>
+      </div>
+    );
+  }
+
+  return null;
+}
+
 export default function SiteHeader({ active = null, country = null, account = true, counter = true }) {
-  const { enabled, account: userAccount } = useAuth();
   const jobs = listHref(country);
   const nav = [
     { key: "jobs", href: jobs, label: "Jobs" },
@@ -69,64 +127,51 @@ export default function SiteHeader({ active = null, country = null, account = tr
             hold the wordmark beside India, Feedback, theme, account and Menu without
             pushing the page sideways, so the compass stands alone there; the words
             stay as the link's name. */}
-        <a href={jobs} className="-ml-1 mr-1 flex shrink-0 items-center gap-2 rounded-md px-1 py-1 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring">
+        <a href={jobs} className="-ml-1 mr-0.5 flex shrink-0 items-center gap-2 rounded-md px-1 py-1 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring sm:mr-1">
           <CompassIcon className="size-5" aria-hidden="true" />
           <span className="max-[379px]:sr-only">Find Jobs</span>
         </a>
         <Separator orientation="vertical" className="mx-0.5 data-vertical:h-5 data-vertical:self-center md:mx-1" />
         <CountrySwitcher country={country} />
 
-        <nav aria-label="Site" className="ml-2 hidden items-center gap-0.5 md:flex">
+        <nav aria-label="Site" className="ml-1 hidden items-center gap-0.5 lg:ml-2 lg:flex">
           {nav.map((n) => (
             <Button key={n.key} asChild variant="ghost" size="sm"
-              className="text-muted-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground">
+              className="px-2.5 text-muted-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground">
               <a href={n.href} aria-current={current(n.key)}>{n.label}</a>
             </Button>
           ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-1">
-          {counter ? <Counter className="mr-2 hidden sm:inline-flex" /> : null}
+        <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
+          {counter ? <Counter className="mr-2 hidden xl:inline-flex" /> : null}
+          <RefreshSite className="hidden lg:inline-flex" />
           <Feedback />
           <ThemeToggle />
           {account ? <><NotificationsSlot /><AccountSlot /></> : null}
           <Sheet>
             <SheetTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="Menu">
+              <Button type="button" variant="ghost" size="icon-sm" className="lg:hidden" aria-label="Menu">
                 <MenuIcon />
               </Button>
             </SheetTrigger>
-            <SheetContent side="right" className="w-72 p-0">
-              <div className="flex h-full flex-col">
-                <div className="flex items-center justify-between border-b p-4">
-                  <h3 className="text-lg font-semibold">Menu</h3>
-                  <SheetClose asChild>
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Close menu">
-                      <XIcon />
-                    </Button>
-                  </SheetClose>
-                </div>
-                <nav aria-label="Mobile" className="flex-1 overflow-y-auto p-4 space-y-2">
-                  {nav.map((n) => (
-                    <Button key={n.key} asChild variant="ghost" className={cn(
-                      "w-full justify-start text-left",
-                      n.key === active && "bg-muted font-medium"
-                    )}>
+            <SheetContent side="right" className="w-[min(20rem,calc(100vw-2.5rem))] gap-0 p-0 pb-[env(safe-area-inset-bottom,0px)]">
+              <SheetHeader className="border-b px-4 py-3.5 pr-12">
+                <SheetTitle className="text-base font-semibold">Menu</SheetTitle>
+              </SheetHeader>
+              <nav aria-label="Mobile" className="flex-1 space-y-1 overflow-y-auto p-3">
+                {nav.map((n) => (
+                  <SheetClose key={n.key} asChild>
+                    <Button asChild variant="ghost" className="h-11 w-full justify-start text-left text-muted-foreground aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground">
                       <a href={n.href} aria-current={current(n.key)}>{n.label}</a>
                     </Button>
-                  ))}
-                  <Separator className="my-2" />
-                  <CountrySwitcher country={country} className="w-full justify-start" />
-                  {enabled && !userAccount && (
-                    <div className="pt-2 border-t">
-                      <GoogleButton
-                        className="w-full"
-                        options={{ type: "standard", text: "signin_with", shape: "pill", size: "large" }}
-                      />
-                    </div>
-                  )}
-                </nav>
-              </div>
+                  </SheetClose>
+                ))}
+                <Separator className="my-2" />
+                <CountrySwitcher country={country} fullName className="h-11 w-full justify-start px-3" />
+                <RefreshSite inMenu className="mt-1" />
+                {account ? <MobileAccountSection /> : null}
+              </nav>
             </SheetContent>
           </Sheet>
         </div>

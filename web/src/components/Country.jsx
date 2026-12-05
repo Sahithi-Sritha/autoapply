@@ -62,7 +62,7 @@ export function Flag({ code, className }) {
  * `country`: the list this page shows ("US", "IN"), or null on pages that are not a
  * country's list, where the button shows the remembered choice (the US without one).
  */
-export function CountrySwitcher({ country = null, className }) {
+export function CountrySwitcher({ country = null, className, fullName = false }) {
   const current = country || chosenCountry() || "US";
   const here = COUNTRIES.find((c) => c.code === current) || COUNTRIES[0];
   const [open, setOpen] = useState(false);
@@ -73,10 +73,10 @@ export function CountrySwitcher({ country = null, className }) {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className={cn("gap-2 px-2 font-medium", className)} data-country={here.code}>
+        <Button variant="ghost" size="sm" className={cn("gap-1.5 px-2 font-medium sm:gap-2", className)} data-country={here.code}>
           <Flag code={here.code} />
-          <span className="hidden md:inline">{here.name}</span>
-          <span className="md:hidden">{here.short}</span>
+          <span className={fullName ? "inline" : "hidden lg:inline"}>{here.name}</span>
+          {fullName ? null : <span className="lg:hidden">{here.short}</span>}
           <span className="sr-only">, change country</span>
           <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
         </Button>

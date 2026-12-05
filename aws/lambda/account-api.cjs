@@ -6,7 +6,9 @@ const { verifyGoogleIdToken } = require('./google-id.cjs');
 const { createFileStore, readUpload, keyFor } = require('./file-store.cjs');
 const { createStore: createApplyStore, poolFromEnv: poolFromEnvApply } = require('./apply-store.cjs');
 const tailor = require('../../shared/tailor');
+const appliedJobs = require('../../shared/applied');
 const { renderPdf } = require('./pdf.cjs');
+const { sendPush } = require('./web-push.cjs');
 const { toPlainText } = require('../../shared/description');
 const jev = require('../../shared/jev');
 
@@ -121,6 +123,7 @@ function createAccountApi({ getDescription, env = process.env }) {
     const m = req.method;
 
     if (route === "/api/auth/config" && m === "GET") return [200, { clientId: env.GOOGLE_CLIENT_ID || null }];
+    if (route === "/api/push/vapid-key" && m === "GET") return [200, { publicKey: env.VAPID_PUBLIC_KEY || null }];
     if (route === "/api/auth/me" && m === "GET") return [200, { account: await accountStore().fromSession(sessionToken(req)) }];
     if (route === "/api/auth/google" && m === "POST") {
       const b = await readBody(req);
@@ -175,7 +178,101 @@ function createAccountApi({ getDescription, env = process.env }) {
       return [200, { saved: true }];
     }
 
+    const adminKey = req.headers["x-admin-key"] || "";
+    const isAdmin = !!(env.SCRAPE_ADMIN_KEY && adminKey.length === env.SCRAPE_ADMIN_KEY.length &&
+      [...adminKey].every((c, i) => c === env.SCRAPE_ADMIN_KEY[i]));
+
+    // Internal/runner recording route: called by the 15-minute auto-apply CI runner or
+    // Telegram-triggered job to save outcomes in Postgres + trigger notifications.
+    if (route === "/api/apply/record" && m === "POST") {
+      if (!env.SCRAPE_ADMIN_KEY || !isAdmin) throw httpError(401, "Admin key required.");
+      const b = await readBody(req);
+      const targetAccount = (typeof b?.accountId === "string" && b.accountId) || await applyStore().resolveRunnerAccountId();
+      let application = null;
+      if (b?.url && b?.recordApplication !== false) {
+        const savedApp = await applyStore().upsertApplication(targetAccount, {
+          url: b.url,
+          title: b.title,
+          company: b.company,
+          ats: b.ats,
+          status: b.status || "submitted",
+          rejectedAtStage: b.rejectedAtStage,
+          matchScore: b.matchScore,
+          tailoredKeywords: b.tailoredKeywords,
+          resume: b.resume,
+          filled: b.filled,
+          questions: b.questions,
+          note: b.note,
+        });
+        application = savedApp.record;
+      }
+      let notification = null;
+      if (b?.notification && targetAccount !== "owner") {
+        notification = await applyStore().notify(targetAccount, {
+          kind: b.notification.kind || "info",
+          jobId: b.notification.jobId || b.jobId || null,
+          jobUrl: b.notification.jobUrl || b.url || null,
+          title: b.notification.title,
+          body: b.notification.body,
+        });
+        await dispatchWebPush(targetAccount, {
+          title: b.notification.title,
+          body: b.notification.body,
+          url: "applied.html",
+        });
+      }
+      return [200, { ok: true, accountId: targetAccount, application, notification }];
+    }
+
+    // Applications tracker: works both with a signed-in Google account and with admin key.
+    if (route === "/api/applied") {
+      let account = await accountStore().fromSession(sessionToken(req));
+      if (!account && isAdmin) account = { id: await applyStore().resolveRunnerAccountId() };
+      if (!account) throw httpError(401, "Sign in with Google to view your applications.");
+      if (m === "GET") {
+        const list = await applyStore().listApplications(account.id);
+        return [200, { applications: list, summary: appliedJobs.summary(list) }];
+      }
+      if (m === "POST") {
+        const b = await readBody(req);
+        const changed = await applyStore().upsertApplication(account.id, b);
+        return [200, { application: changed.record, summary: changed.summary }];
+      }
+      return [405, { error: "Use GET or POST." }, { allow: "GET, POST" }];
+    }
+
+    async function dispatchWebPush(accountId, payload) {
+      if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return 0;
+      let sent = 0;
+      const subs = await applyStore().listPushSubscriptions(accountId).catch(() => []);
+      for (const sub of subs) {
+        try {
+          const res = await sendPush(sub, payload, env);
+          if (res.sent) sent++;
+          if (res.gone) await applyStore().removePushSubscription(accountId, sub.endpoint).catch(() => {});
+        } catch { /* keep going */ }
+      }
+      return sent;
+    }
+
     const account = await requireAccount(req);
+
+    if (route === "/api/push/subscribe" && m === "POST") {
+      const b = await readBody(req);
+      return [200, await applyStore().savePushSubscription(account.id, b, req.headers["user-agent"])];
+    }
+    if (route === "/api/push/subscribe" && m === "DELETE") {
+      const b = await readBody(req);
+      return [200, await applyStore().removePushSubscription(account.id, b?.endpoint)];
+    }
+    if (route === "/api/push/test" && m === "POST") {
+      const count = await dispatchWebPush(account.id, {
+        title: "Find Jobs alerts active",
+        body: "Mobile push notifications are working for auto-apply and OA alerts.",
+        url: "applied.html",
+      });
+      return [200, { ok: true, sent: count }];
+    }
 
     if (route === "/api/match/usage" && m === "GET") return [200, { usage: await usageStore().usage(account.id, Date.now(), { unlimited: isUnlimited(account, env) }) }];
     // Feedback that unlocks more checks once today's are used up (usage-store.cjs).
@@ -240,8 +337,7 @@ function createAccountApi({ getDescription, env = process.env }) {
     if (route === "/api/apply-profile" && m === "PUT") return [200, { profile: await applyStore().putProfile(account.id, await readBody(req)) }];
 
     if (route === "/api/notifications" && m === "GET") {
-      const url = new URL(req.url, "http://x");
-      const notifications = await applyStore().listNotifications(account.id, { unreadOnly: url.searchParams.get("unread") === "1" });
+      const notifications = await applyStore().listNotifications(account.id, { unreadOnly: query?.get("unread") === "1" });
       return [200, { notifications, unread: notifications.filter((n) => !n.read).length }];
     }
     if (route === "/api/notifications/read" && m === "POST") {
@@ -309,9 +405,8 @@ function createAccountApi({ getDescription, env = process.env }) {
 
     // The tailored PDF itself, only to its own account.
     if (route === "/api/tailor/file" && m === "GET") {
-      const url = new URL(req.url, "http://x");
-      const jobId = url.searchParams.get("job") || "";
-      const resumeId = url.searchParams.get("resume") || "";
+      const jobId = query?.get("job") || "";
+      const resumeId = query?.get("resume") || "";
       const row = await applyStore().getTailored(account.id, jobId, resumeId);
       if (!row?.fileKey) throw httpError(404, "No tailored resume file for that job yet.");
       const files3 = fileStore();

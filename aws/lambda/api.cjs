@@ -5,6 +5,243 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { createAccountApi } = require('./account-api.cjs');
 const { shardOf } = require('../../shared/description');
+const jev = require('../../shared/jev');
+
+const GH_API = 'https://api.github.com';
+const DISPATCH_COOLDOWN_MS = 10 * 60000;
+const APPLY_COOLDOWN_MS = 30000;
+let lastDispatchAt = 0;
+let lastApplyAt = 0;
+
+const ghHeaders = (env = process.env) => {
+  const h = { accept: 'application/vnd.github+json', 'user-agent': 'jobs-dashboard' };
+  if (env.GH_SCRAPE_TOKEN) h.authorization = `Bearer ${env.GH_SCRAPE_TOKEN}`;
+  return h;
+};
+
+function checkAdmin(headers, env = process.env) {
+  if (!env.GH_REPO || !env.GH_SCRAPE_TOKEN || !env.SCRAPE_ADMIN_KEY) {
+    return [503, { error: 'Not configured on this deployment (GH_REPO, GH_SCRAPE_TOKEN, SCRAPE_ADMIN_KEY).' }];
+  }
+  const key = headers['x-admin-key'] || '';
+  if (key.length !== env.SCRAPE_ADMIN_KEY.length || ![...key].every((c, i) => c === env.SCRAPE_ADMIN_KEY[i])) {
+    return [401, { error: 'Wrong admin key.' }];
+  }
+  return null;
+}
+
+async function dataSummary(env = process.env) {
+  try {
+    const origin = env.SITE_ORIGIN || 'https://jobs.ypatodkar.com';
+    const res = await fetch(`${origin}/api/results.json`, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return null;
+    const results = await res.json();
+    let roles = 0, companies = 0;
+    for (const firm of Object.values(results.firms || {})) {
+      if (firm.status !== 'ok') continue;
+      roles += (firm.count || 0) + (firm.countIn || 0);
+      if ((firm.count || 0) + (firm.countIn || 0) > 0) companies++;
+    }
+    return { scrapedAt: results.scrapedAt, roles, companies };
+  } catch {
+    return null;
+  }
+}
+
+async function scrapeStatus(env = process.env) {
+  if (!env.GH_REPO) return { configured: false, runs: [], data: await dataSummary(env) };
+  try {
+    const res = await fetch(`${GH_API}/repos/${env.GH_REPO}/actions/workflows/deploy.yml/runs?per_page=5`, {
+      headers: ghHeaders(env), signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return { configured: true, error: `GitHub answered ${res.status}`, runs: [], data: await dataSummary(env) };
+    const body = await res.json();
+    return {
+      configured: true,
+      runs: (body.workflow_runs || []).map((r) => ({
+        id: r.id, status: r.status, conclusion: r.conclusion, event: r.event,
+        createdAt: r.created_at, url: r.html_url,
+      })),
+      data: await dataSummary(env),
+    };
+  } catch (err) {
+    return { configured: true, error: err.message, runs: [], data: await dataSummary(env) };
+  }
+}
+
+async function dispatchWorkflow(workflow, body, env = process.env) {
+  try {
+    const res = await fetch(`${GH_API}/repos/${env.GH_REPO}/actions/workflows/${workflow}/dispatches`, {
+      method: 'POST',
+      headers: { ...ghHeaders(env), 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.status === 204) return null;
+    const detail = res.status === 401 || res.status === 403
+      ? 'GitHub rejected the token — it needs the actions:write permission on this repo.'
+      : `GitHub answered ${res.status}.`;
+    return [502, { error: detail }];
+  } catch (err) {
+    return [502, { error: `Could not reach GitHub (${err.message}).` }];
+  }
+}
+
+function opsCors(headers) {
+  const origin = headers.origin;
+  if (!origin) return {};
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type, x-admin-key',
+    vary: 'Origin',
+  };
+}
+
+async function sendTelegramReply(chatId, text, env = process.env) {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!token || !chatId) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch { /* non-fatal */ }
+}
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return [...a].every((c, i) => c === b[i]);
+}
+
+async function handleTelegramWebhook(method, headers, rawBody, env = process.env) {
+  if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'POST' }];
+  if (env.TELEGRAM_WEBHOOK_SECRET && !safeEqual(headers['x-telegram-bot-api-secret-token'] || '', env.TELEGRAM_WEBHOOK_SECRET)) {
+    return [401, { error: 'Invalid Telegram webhook secret.' }];
+  }
+  let update = null;
+  try { update = JSON.parse(rawBody || '{}'); } catch { update = null; }
+  const msg = update?.message || update?.edited_message;
+  const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
+  const chatId = msg?.chat?.id != null ? String(msg.chat.id) : '';
+  if (!text || !chatId) return [200, { ok: true }];
+
+  if (env.TELEGRAM_CHAT_ID && chatId !== String(env.TELEGRAM_CHAT_ID).trim()) {
+    return [200, { ok: true, ignored: true }];
+  }
+
+  if (/^\/(start|help)\b/i.test(text)) {
+    await sendTelegramReply(
+      chatId,
+      'Send any job posting URL (https://...) and I will tailor your resume & auto-apply.\nCommands:\n/refresh — scrape & redeploy site\n/status — latest scrape status',
+      env,
+    );
+    return [200, { ok: true, command: 'help' }];
+  }
+
+  if (/^\/refresh\b/i.test(text)) {
+    if (!env.GH_REPO || !env.GH_SCRAPE_TOKEN) {
+      await sendTelegramReply(chatId, 'GitHub dispatch is not configured on Lambda (GH_REPO / GH_SCRAPE_TOKEN).', env);
+      return [200, { ok: true, configured: false }];
+    }
+    const err = await dispatchWorkflow('deploy.yml', { ref: 'main' }, env);
+    await sendTelegramReply(
+      chatId,
+      err ? `Could not start refresh: ${err[1].error}` : 'Refresh started — scraping listings and redeploying the site.',
+      env,
+    );
+    return [200, { ok: true, command: 'refresh' }];
+  }
+
+  if (/^\/status\b/i.test(text)) {
+    const st = await scrapeStatus(env);
+    const latest = st.runs?.[0];
+    const summary = st.data?.roles ? `${st.data.roles} roles across ${st.data.companies || 0} companies` : 'no summary';
+    const runLine = latest ? `Latest run: ${latest.status}${latest.conclusion ? ` (${latest.conclusion})` : ''}` : 'No workflow runs found';
+    await sendTelegramReply(chatId, `${runLine}\nPublished: ${summary}`, env);
+    return [200, { ok: true, command: 'status' }];
+  }
+
+  const match = /https?:\/\/[^\s<>()"']+/i.exec(text);
+  if (match) {
+    const jobUrl = match[0].replace(/[.,;!?]+$/, '');
+    if (!env.GH_REPO || !env.GH_SCRAPE_TOKEN) {
+      await sendTelegramReply(chatId, 'Auto-apply dispatch is not configured on Lambda (GH_REPO / GH_SCRAPE_TOKEN).', env);
+      return [200, { ok: true, configured: false }];
+    }
+    const err = await dispatchWorkflow('auto-apply.yml', {
+      ref: 'main',
+      inputs: { single_job_url: jobUrl, single_job_title: '', single_job_company: '' },
+    }, env);
+    await sendTelegramReply(
+      chatId,
+      err
+        ? `Could not queue auto-apply: ${err[1].error}`
+        : `Queued auto-apply for ${jobUrl}\nTailoring resume & filling the form now — I will message you with the result.`,
+      env,
+    );
+    return [200, { ok: true, queued: !err, url: jobUrl }];
+  }
+
+  await sendTelegramReply(chatId, 'Send a job posting URL (https://...) to auto-apply, or /refresh to scrape & redeploy.', env);
+  return [200, { ok: true }];
+}
+
+async function handleOpsRoute(method, rawPath, headers, rawBody, env = process.env) {
+  const cors = opsCors(headers);
+  if (rawPath === '/api/telegram/webhook') {
+    return handleTelegramWebhook(method, headers, rawBody, env);
+  }
+  if (method === 'OPTIONS' && /^\/api\/(scrape|apply|applied|auth\/config)(\/|$)/.test(rawPath)) {
+    return [204, null, cors];
+  }
+  if (rawPath === '/api/scrape') {
+    if (method === 'GET') return [200, await scrapeStatus(env), cors];
+    if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'GET, POST', ...cors }];
+    const denied = checkAdmin(headers, env);
+    if (denied) return [denied[0], denied[1], cors];
+    const since = Date.now() - lastDispatchAt;
+    if (since < DISPATCH_COOLDOWN_MS) {
+      return [429, { error: `A scrape was dispatched less than ten minutes ago. Try again in ${Math.ceil((DISPATCH_COOLDOWN_MS - since) / 60000)} minutes.` }, cors];
+    }
+    const err = await dispatchWorkflow('deploy.yml', { ref: 'main' }, env);
+    if (err) return [err[0], err[1], cors];
+    lastDispatchAt = Date.now();
+    return [202, { ok: true }, cors];
+  }
+  if (rawPath === '/api/apply') {
+    if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'POST', ...cors }];
+    const denied = checkAdmin(headers, env);
+    if (denied) return [denied[0], denied[1], cors];
+    let body = null;
+    try { body = JSON.parse(rawBody || '{}'); } catch { body = null; }
+    const url = typeof body?.url === 'string' ? body.url.trim() : '';
+    if (!/^https?:\/\//i.test(url)) return [400, { error: 'A posting URL is required.' }, cors];
+    const since = Date.now() - lastApplyAt;
+    if (since < APPLY_COOLDOWN_MS) return [429, { error: 'An application was just queued — give it a few seconds.' }, cors];
+    const err = await dispatchWorkflow('auto-apply.yml', {
+      ref: 'main',
+      inputs: {
+        single_job_url: url,
+        single_job_title: typeof body?.title === 'string' ? body.title.slice(0, 300) : '',
+        single_job_company: typeof body?.company === 'string' ? body.company.slice(0, 200) : '',
+      },
+    }, env);
+    if (err) return [err[0], err[1], cors];
+    lastApplyAt = Date.now();
+    return [202, { ok: true, queued: true }, cors];
+  }
+  if (rawPath === '/api/apply/answers') {
+    if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'POST', ...cors }];
+    return [501, {
+      error: 'Answers are saved on the machine that runs the bot: run the dev server locally and answer there, which appends to autoapply/qa.yaml in your checkout.',
+      local_only: true,
+    }, cors];
+  }
+  return null;
+}
 
 // Read the same published, sanitized description shards that the browser reads.
 // A short cache bounds network work without retaining removed postings indefinitely.
@@ -26,6 +263,16 @@ async function getDescription(jobId) {
 const api = createAccountApi({ getDescription });
 
 function response(statusCode, body, extra = {}) {
+  if (Buffer.isBuffer(body)) {
+    const headers = { 'cache-control': 'no-store', ...extra };
+    const cookie = headers['set-cookie']; delete headers['set-cookie'];
+    return { statusCode, headers, ...(cookie ? { cookies: [cookie] } : {}), isBase64Encoded: true, body: body.toString('base64') };
+  }
+  if (body === null || body === undefined) {
+    const headers = { 'cache-control': 'no-store', ...extra };
+    const cookie = headers['set-cookie']; delete headers['set-cookie'];
+    return { statusCode, headers, ...(cookie ? { cookies: [cookie] } : {}) };
+  }
   const headers = { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra };
   const cookie = headers['set-cookie']; delete headers['set-cookie'];
   return { statusCode, headers, ...(cookie ? { cookies: [cookie] } : {}), body: JSON.stringify(body) };
@@ -34,13 +281,21 @@ async function handle(event, context) {
   if (context) context.callbackWaitsForEmptyEventLoop = false;
   const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]));
   if (event.cookies?.length) headers.cookie = event.cookies.join('; ');
-  const req = Readable.from(event.body ? [Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8')] : []);
-  req.method = event.requestContext?.http?.method || 'GET';
+  const method = event.requestContext?.http?.method || 'GET';
+  const rawPath = (event.rawPath || '/').replace(/\.json$/, '');
+  const rawBody = event.body ? Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8').toString('utf8') : '';
+  const ops = await handleOpsRoute(method, rawPath, headers, rawBody);
+  if (ops) return response(ops[0], ops[1], ops[2]);
+
+  const req = Readable.from(rawBody ? [Buffer.from(rawBody, 'utf8')] : []);
+  req.method = method;
+  req.url = rawPath + (event.rawQueryString ? `?${event.rawQueryString}` : '');
   req.headers = headers;
   const query = new URLSearchParams(event.rawQueryString || event.queryStringParameters || {});
   try {
-    const [status, body, outHeaders] = await api.handle(req, event.rawPath.replace(/\.json$/, ''), query);
-    return response(status, body, outHeaders);
+    const [status, body, outHeaders] = await api.handle(req, rawPath, query);
+    const cors = rawPath === '/api/auth/config' ? opsCors(headers) : {};
+    return response(status, body, { ...cors, ...(outHeaders || {}) });
   } catch (error) {
     // name and code too: a network failure can carry an empty message (an
     // AggregateError of every address tried), which once logged as a blank line.

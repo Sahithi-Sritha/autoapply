@@ -54,6 +54,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -63,6 +67,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: us-east-1
+          SCRAPER_STATE_BUCKET: find-jobs-site-415711734128
         run: node scripts/scraper-state.js restore
 
       - name: Generate the company list from the registry
@@ -82,31 +87,31 @@ jobs:
         run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" || echo "could not dispatch the scrape"
 
       - name: Install alpha-hunt's dependencies (only when there is something to apply to)
-        if: steps.pick.outputs.new != '0'
+        if: steps.pick.outputs.new != '0' || inputs.single_job_url != ''
         run: |
           pip install -r autoapply/alpha-hunt/requirements.txt
           playwright install --with-deps chromium
 
-      - name: Run auto-apply
-        if: steps.pick.outputs.new != '0'
+      - name: Run smart auto-apply (>80% match + ATS tailoring + recording)
+        if: steps.pick.outputs.new != '0' || inputs.single_job_url != ''
         working-directory: autoapply
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
           ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          SITE_API_URL: ${{ vars.SITE_API_URL || 'https://v7ogkcujy5bcq6hhyygjrs6v5y0xygut.lambda-url.us-east-1.on.aws' }}
+          SCRAPE_ADMIN_KEY: ${{ secrets.SCRAPE_ADMIN_KEY }}
           APPLY_JOB_URL: ${{ inputs.single_job_url }}
           APPLY_JOB_TITLE: ${{ inputs.single_job_title }}
           APPLY_JOB_COMPANY: ${{ inputs.single_job_company }}
-        run: |
-          if [ -n "$APPLY_JOB_URL" ]; then
-            python apply-one.py
-          else
-            python alpha-hunt/src/main.py
-          fi
+        run: node smart-apply.js
 
       - name: Save what was already seen
-        if: steps.pick.outputs.new != '0' || steps.pick.outputs.scrape_requested == 'true'
+        if: steps.pick.outputs.new != '0' || inputs.single_job_url != '' || steps.pick.outputs.scrape_requested == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

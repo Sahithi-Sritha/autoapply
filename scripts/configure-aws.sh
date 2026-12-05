@@ -71,12 +71,16 @@ echo "Timeout: ${TIMEOUT}s (the API needs 90)"
 # name|question|secret?  (1 = never echo what is typed)
 REQUIRED=(
   "GOOGLE_CLIENT_ID|Google web client ID (ends in .apps.googleusercontent.com)|0"
+  "GEMINI_API_KEY|Gemini API key for matching & ATS keyword tailoring|1"
   "TYPESAFE_API_KEY|TypeSafe/Jev API key (press Enter to skip if you use Gemini instead)|1"
   "PGHOST|Postgres host|0"
   "PGPORT|Postgres port|0"
   "PGUSER|Postgres user|0"
   "PGPASSWORD|Postgres password|1"
   "PGDATABASE|Postgres database|0"
+  "GH_REPO|GitHub owner/repo for Auto-apply & Scrape dispatch (e.g. user/jobautoapply)|0"
+  "GH_SCRAPE_TOKEN|GitHub token with actions:write for dispatching workflows|1"
+  "SCRAPE_ADMIN_KEY|Admin key protecting /api/apply and /api/scrape|1"
 )
 
 missing_from_env() { python3 -c '
@@ -121,6 +125,25 @@ done
 # The two that are the same on every deployment.
 printf 'PGSSL=on\n' >> "$kv_file"
 printf 'SITE_ORIGIN=%s\n' "$SITE" >> "$kv_file"
+
+# Auto-generate VAPID keys for PWA mobile Web Push if not already set on Lambda.
+if [ "$CHECK_ONLY" != "1" ] && { [ -n "$(missing_from_env VAPID_PUBLIC_KEY)" ] || [ -n "$(missing_from_env VAPID_PRIVATE_KEY)" ]; }; then
+  if have node; then
+    echo "  VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY: generating P-256 keypair for mobile push..."
+    node -e '
+      const fs = require("fs");
+      const crypto = require("crypto");
+      const ecdh = crypto.createECDH("prime256v1");
+      ecdh.generateKeys();
+      fs.appendFileSync(process.argv[1],
+        `VAPID_PUBLIC_KEY=${ecdh.getPublicKey(null, "base64url")}\n` +
+        `VAPID_PRIVATE_KEY=${ecdh.getPrivateKey().toString("base64url")}\n`
+      );
+    ' "$kv_file"
+  else
+    echo "  VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY: skipped (node not on PATH)"
+  fi
+fi
 
 if [ "$CHECK_ONLY" = "1" ]; then
   echo

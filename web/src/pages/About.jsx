@@ -25,10 +25,10 @@ export default function About() {
     <>
       <SiteHeader active="about" country={null} account={false} counter={false} />
       <div className={CONTAINER}>
-        <article className={`mx-auto max-w-2xl pt-10 pb-4 md:pt-14 ${PROSE}`}>
+        <article className={`mx-auto max-w-2xl pt-6 pb-4 sm:pt-10 md:pt-14 ${PROSE}`}>
           <header>
-            <h1 id="content" tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">About</h1>
-            <p className="mt-3 text-lg text-muted-foreground">Why this list exists, who it is for, and what it does not claim to do.</p>
+            <h1 id="content" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl">About</h1>
+            <p className="mt-3 text-base text-muted-foreground sm:text-lg">Why this list exists, who it is for, and what it does not claim to do.</p>
             <div className="mt-4 text-sm text-muted-foreground empty:hidden"><Counter /></div>
           </header>
 

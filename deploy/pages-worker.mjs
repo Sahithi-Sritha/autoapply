@@ -194,7 +194,7 @@ export default {
     if (url.pathname === '/api/apply') return handleApply(request, env);
     if (url.pathname === '/api/apply/answers') return handleSaveAnswers(request);
     if (url.pathname === '/api/applied') return handleApplied(request);
-    if (!/^\/api\/(auth|sync|resumes|match|company-suggestions)(\/|$)/.test(url.pathname)) return env.ASSETS.fetch(request);
+    if (!/^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor)(\/|$)/.test(url.pathname)) return env.ASSETS.fetch(request);
     const headers = new Headers(request.headers);
     headers.delete('host');
     if (url.pathname === '/api/company-suggestions') {

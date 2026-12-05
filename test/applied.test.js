@@ -41,16 +41,23 @@ test("a later run fills in what the first one did not know, and never blanks it"
   assert.equal(blank.record.note, "Referred by Sam");
 });
 
-test("the summary counts every status and what is still in play", () => {
+test("the summary counts every status, online assessments, rejection levels, and what is still in play", () => {
   let list = [];
-  for (const [i, status] of ["submitted", "screening", "interview", "offer", "rejected", "needs_review", "submitted"].entries()) {
+  for (const [i, status] of ["submitted", "oa", "screening", "interview", "offer", "rejected", "needs_review", "submitted"].entries()) {
     list = applied.upsert(list, { url: `https://jobs.ashbyhq.com/Acme/${i}`, status }, i + 1).list;
   }
+  // Move one OA application to rejected and confirm rejectedAtStage records 'oa'
+  list = applied.upsert(list, { url: "https://jobs.ashbyhq.com/Acme/99", status: "oa" }, 10).list;
+  list = applied.upsert(list, { url: "https://jobs.ashbyhq.com/Acme/99", status: "rejected" }, 11).list;
   const s = applied.summary(list);
-  assert.equal(s.total, 7);
-  assert.equal(s.active, 4);
+  assert.equal(s.total, 9);
+  assert.equal(s.active, 5);
+  assert.equal(s.oa, 1);
   assert.equal(s.offer, 1);
   assert.equal(s.needs_review, 1);
+  assert.equal(s.rejectedByStage.oa, 1);
+  assert.equal(s.rejectedByStage.submitted, 1);
+  assert.equal(s.funnel.oa, 2);
 });
 
 test("the newest move sorts first", () => {

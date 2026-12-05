@@ -108,6 +108,7 @@ settings:
   # can be answered from your details + qa.yaml, and asks you to finish
   # anything else by hand. Raising it lets it guess — don't.
   auto_submit_only_if_fully_answered: false
+  min_score: 80
   max_applications_per_run: 5
   max_broad_notifications_per_run: 8
   max_broad_notifications_per_day: 25

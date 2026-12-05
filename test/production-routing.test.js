@@ -113,3 +113,152 @@ test('the dashboard status carries the published data summary from the static pa
     assert.deepEqual(body.data, { scrapedAt: '2026-12-04T00:00:00.000Z', roles: 110, companies: 1 });
   } finally { global.fetch = originalFetch; }
 });
+
+test('AWS Lambda handles auto-apply, scrape, applied, and CORS preflight for CloudFront and ENDPOINT fallback', async () => {
+  const saved = { GH_REPO: process.env.GH_REPO, GH_SCRAPE_TOKEN: process.env.GH_SCRAPE_TOKEN, SCRAPE_ADMIN_KEY: process.env.SCRAPE_ADMIN_KEY };
+  process.env.GH_REPO = 'me/find-jobs';
+  process.env.GH_SCRAPE_TOKEN = 'tok';
+  process.env.SCRAPE_ADMIN_KEY = 'sekrit';
+  const originalFetch = global.fetch;
+  let dispatch;
+  global.fetch = async (url, init) => {
+    dispatch = { url: String(url), body: init?.body ? JSON.parse(init.body) : null };
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const { handler } = await import('../aws/lambda/index.mjs');
+    const preflight = await handler({
+      rawPath: '/api/apply',
+      requestContext: { http: { method: 'OPTIONS' } },
+      headers: { origin: 'https://d123.cloudfront.net' },
+    });
+    assert.equal(preflight.statusCode, 204);
+    assert.equal(preflight.headers['access-control-allow-origin'], 'https://d123.cloudfront.net');
+    assert.match(preflight.headers['access-control-allow-headers'], /x-admin-key/);
+
+    const refused = await handler({
+      rawPath: '/api/apply',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'content-type': 'application/json', origin: 'https://d123.cloudfront.net' },
+      body: JSON.stringify({ url: 'https://jobs.ashbyhq.com/acme/1' }),
+    });
+    assert.equal(refused.statusCode, 401);
+    assert.equal(dispatch, undefined);
+
+    const ok = await handler({
+      rawPath: '/api/apply',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'content-type': 'application/json', 'x-admin-key': 'sekrit', origin: 'https://d123.cloudfront.net' },
+      body: JSON.stringify({ url: 'https://jobs.ashbyhq.com/acme/1', title: 'SWE', company: 'Acme' }),
+    });
+    assert.equal(ok.statusCode, 202);
+    assert.equal(ok.headers['access-control-allow-origin'], 'https://d123.cloudfront.net');
+    assert.ok(dispatch.url.includes('/workflows/auto-apply.yml/dispatches'));
+    assert.equal(dispatch.body.inputs.single_job_url, 'https://jobs.ashbyhq.com/acme/1');
+
+    const answers = await handler({
+      rawPath: '/api/apply/answers',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(answers.statusCode, 501);
+
+    const applied = await handler({
+      rawPath: '/api/applied',
+      requestContext: { http: { method: 'GET' } },
+      headers: {},
+    });
+    assert.equal(applied.statusCode, 401);
+
+    const recordDenied = await handler({
+      rawPath: '/api/apply/record',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'https://jobs.ashbyhq.com/acme/1', status: 'submitted' }),
+    });
+    assert.equal(recordDenied.statusCode, 401);
+
+    const authConfig = await handler({
+      rawPath: '/api/auth/config',
+      requestContext: { http: { method: 'GET' } },
+      headers: { origin: 'https://d123.cloudfront.net' },
+    });
+    assert.equal(authConfig.statusCode, 200);
+    assert.equal(authConfig.headers['access-control-allow-origin'], 'https://d123.cloudfront.net');
+  } finally {
+    global.fetch = originalFetch;
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('Telegram webhook validates secret/chat, queues auto-apply for pasted links, and supports /refresh', async () => {
+  const saved = {
+    GH_REPO: process.env.GH_REPO,
+    GH_SCRAPE_TOKEN: process.env.GH_SCRAPE_TOKEN,
+    TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN,
+    TELEGRAM_CHAT_ID: process.env.TELEGRAM_CHAT_ID,
+    TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET,
+  };
+  process.env.GH_REPO = 'me/find-jobs';
+  process.env.GH_SCRAPE_TOKEN = 'tok';
+  process.env.TELEGRAM_BOT_TOKEN = 'bot-tok';
+  process.env.TELEGRAM_CHAT_ID = '12345';
+  process.env.TELEGRAM_WEBHOOK_SECRET = 'sec-1';
+  const calls = [];
+  const originalFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    return new Response(null, { status: String(url).includes('api.github.com') ? 204 : 200 });
+  };
+  try {
+    const { handler } = await import('../aws/lambda/index.mjs');
+    const badSecret = await handler({
+      rawPath: '/api/telegram/webhook',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'x-telegram-bot-api-secret-token': 'wrong' },
+      body: JSON.stringify({ message: { chat: { id: 12345 }, text: 'https://jobs.ashbyhq.com/acme/1' } }),
+    });
+    assert.equal(badSecret.statusCode, 401);
+
+    const wrongChat = await handler({
+      rawPath: '/api/telegram/webhook',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'x-telegram-bot-api-secret-token': 'sec-1' },
+      body: JSON.stringify({ message: { chat: { id: 99999 }, text: 'https://jobs.ashbyhq.com/acme/1' } }),
+    });
+    assert.equal(wrongChat.statusCode, 200);
+    assert.equal(JSON.parse(wrongChat.body).ignored, true);
+    assert.equal(calls.length, 0);
+
+    const linkRes = await handler({
+      rawPath: '/api/telegram/webhook',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'x-telegram-bot-api-secret-token': 'sec-1' },
+      body: JSON.stringify({ message: { chat: { id: 12345 }, text: 'Apply to https://jobs.ashbyhq.com/acme/1 please!' } }),
+    });
+    assert.equal(linkRes.statusCode, 200);
+    assert.equal(JSON.parse(linkRes.body).queued, true);
+    assert.ok(calls[0].url.includes('/workflows/auto-apply.yml/dispatches'));
+    assert.equal(calls[0].body.inputs.single_job_url, 'https://jobs.ashbyhq.com/acme/1');
+    assert.ok(calls[1].url.includes('api.telegram.org/botbot-tok/sendMessage'));
+
+    const refreshRes = await handler({
+      rawPath: '/api/telegram/webhook',
+      requestContext: { http: { method: 'POST' } },
+      headers: { 'x-telegram-bot-api-secret-token': 'sec-1' },
+      body: JSON.stringify({ message: { chat: { id: 12345 }, text: '/refresh' } }),
+    });
+    assert.equal(refreshRes.statusCode, 200);
+    assert.ok(calls[2].url.includes('/workflows/deploy.yml/dispatches'));
+  } finally {
+    global.fetch = originalFetch;
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

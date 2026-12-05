@@ -21,19 +21,23 @@
   "use strict";
 
   // The stages, in the order an application moves through them. `step` is the position
-  // on the four-step track the page draws; "needs_review" is before the track (nothing
-  // was sent) and rejected/withdrawn are off it (no further progress either way).
+  // on the five-step track the page draws; "needs_review" is before the track (nothing
+  // was sent) and rejected/withdrawn are off it (with rejectedAtStage preserving which
+  // stage the rejection happened at).
   const STATUSES = [
     { id: "needs_review", label: "Needs your review", step: 0, tone: "attention", done: false },
-    { id: "submitted", label: "Submitted", step: 1, tone: "open", done: false },
-    { id: "screening", label: "Screening", step: 2, tone: "open", done: false },
-    { id: "interview", label: "Interviewing", step: 3, tone: "open", done: false },
-    { id: "offer", label: "Offer", step: 4, tone: "good", done: true },
-    { id: "rejected", label: "Rejected", step: 4, tone: "muted", done: true },
-    { id: "withdrawn", label: "Withdrawn", step: 4, tone: "muted", done: true },
+    { id: "submitted", label: "Applied", step: 1, tone: "open", done: false },
+    { id: "oa", label: "Online assessment", step: 2, tone: "attention", done: false },
+    { id: "screening", label: "Screening", step: 3, tone: "open", done: false },
+    { id: "interview", label: "Interviewing", step: 4, tone: "open", done: false },
+    { id: "offer", label: "Offer", step: 5, tone: "good", done: true },
+    { id: "rejected", label: "Rejected", step: 5, tone: "muted", done: true },
+    { id: "withdrawn", label: "Withdrawn", step: 5, tone: "muted", done: true },
   ];
-  const STEPS = 4;
+  const STEPS = 5;
   const STATUS_IDS = STATUSES.map((s) => s.id);
+  const ACTIVE_STAGES = ["submitted", "oa", "screening", "interview"];
+  const REJECTION_LEVELS = ["submitted", "oa", "screening", "interview", "needs_review"];
 
   /** The status record; unknown ids fall back to "submitted" rather than inventing one. */
   function statusInfo(id) {
@@ -99,6 +103,14 @@
   const questionList = (input) =>
     Array.isArray(input) ? input.filter((q) => typeof q === "string" && q.trim()).map((q) => text(q, 300)).slice(0, 40) : [];
 
+  const keywordList = (input) =>
+    Array.isArray(input) ? input.filter((k) => typeof k === "string" && k.trim()).map((k) => text(k, 60)).slice(0, 40) : [];
+
+  const cleanScore = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && v !== null && v !== "" ? Math.max(0, Math.min(100, Math.round(n))) : null;
+  };
+
   /**
    * A record from whatever the caller knows. Missing pieces stay empty rather than
    * becoming "undefined" on the page; the id comes from the URL so the same posting
@@ -110,6 +122,9 @@
     const appliedAt = input?.appliedAt
       ? new Date(input.appliedAt).toISOString()
       : status === "needs_review" ? null : new Date(now).toISOString();
+    const rejectedAtStage = status === "rejected" && REJECTION_LEVELS.includes(input?.rejectedAtStage)
+      ? input.rejectedAtStage
+      : null;
     return {
       id: keyFor(url),
       url,
@@ -117,6 +132,9 @@
       company: text(input?.company, 200),
       ats: text(input?.ats, 40).toLowerCase() || atsFor(url),
       status,
+      rejectedAtStage,
+      matchScore: cleanScore(input?.matchScore),
+      tailoredKeywords: keywordList(input?.tailoredKeywords),
       note: text(input?.note, 2000),
       resume: text(input?.resume, 200),
       filled: filledList(input?.filled),
@@ -144,6 +162,19 @@
     const existing = items[at];
     const status = input?.status && isStatus(input.status) ? input.status : existing.status;
     const changed = status !== existing.status;
+    let rejectedAtStage = existing.rejectedAtStage || null;
+    if (status === "rejected") {
+      if (REJECTION_LEVELS.includes(input?.rejectedAtStage)) {
+        rejectedAtStage = input.rejectedAtStage;
+      } else if (changed && REJECTION_LEVELS.includes(existing.status)) {
+        rejectedAtStage = existing.status;
+      } else if (!rejectedAtStage) {
+        const prev = [...(existing.history || [])].reverse().find((h) => REJECTION_LEVELS.includes(h.status));
+        rejectedAtStage = prev ? prev.status : "submitted";
+      }
+    } else if (changed) {
+      rejectedAtStage = null;
+    }
     const merged = {
       ...existing,
       // A later run fills in what the first one did not know, but never blanks a field.
@@ -154,9 +185,12 @@
       // The run that just finished is the one that knows what it typed and which file
       // it sent; a status change from the page passes neither and must not blank them.
       resume: fresh.resume || existing.resume,
+      matchScore: fresh.matchScore !== null ? fresh.matchScore : (existing.matchScore ?? null),
+      tailoredKeywords: fresh.tailoredKeywords.length ? fresh.tailoredKeywords : (existing.tailoredKeywords || []),
       filled: fresh.filled.length ? fresh.filled : existing.filled || [],
       questions: fresh.questions.length ? fresh.questions : existing.questions || [],
       status,
+      rejectedAtStage,
       appliedAt: existing.appliedAt || (status === "needs_review" ? null : fresh.appliedAt),
       updatedAt: fresh.updatedAt,
       history: changed ? [...(existing.history || []), { status, at: fresh.updatedAt }].slice(-50) : existing.history || [],
@@ -176,16 +210,33 @@
     });
   }
 
-  /** Counts for the top of the page: one per status, plus what is still in play. */
+  /** Counts for the top of the page: one per status, rejection levels, funnel reached, and active count. */
   function summary(list) {
     const counts = Object.fromEntries(STATUS_IDS.map((id) => [id, 0]));
+    const rejectedByStage = { submitted: 0, oa: 0, screening: 0, interview: 0, needs_review: 0 };
+    const funnel = { applied: 0, oa: 0, screening: 0, interview: 0, offer: 0 };
     for (const item of Array.isArray(list) ? list : []) {
       const id = isStatus(item?.status) ? item.status : "submitted";
       counts[id] += 1;
+      const seen = new Set((item?.history || []).map((h) => h.status));
+      seen.add(id);
+      if (item?.rejectedAtStage) seen.add(item.rejectedAtStage);
+      if (id === "rejected") {
+        const lvl = REJECTION_LEVELS.includes(item?.rejectedAtStage) ? item.rejectedAtStage : "submitted";
+        rejectedByStage[lvl] = (rejectedByStage[lvl] || 0) + 1;
+      }
+      if (item?.appliedAt || seen.has("submitted") || seen.has("oa") || seen.has("screening") || seen.has("interview") || seen.has("offer")) {
+        funnel.applied += 1;
+      }
+      if (seen.has("oa")) funnel.oa += 1;
+      if (seen.has("screening")) funnel.screening += 1;
+      if (seen.has("interview")) funnel.interview += 1;
+      if (seen.has("offer")) funnel.offer += 1;
     }
-    const active = counts.submitted + counts.screening + counts.interview;
-    return { total: (list || []).length, active, ...counts };
+    const active = counts.submitted + counts.oa + counts.screening + counts.interview;
+    const focus = counts.needs_review + counts.oa + counts.screening + counts.interview;
+    return { total: (list || []).length, active, focus, ...counts, rejectedByStage, funnel };
   }
 
-  return { STATUSES, STEPS, STATUS_IDS, statusInfo, isStatus, cleanUrl, atsFor, keyFor, normalise, upsert, sort, summary };
+  return { STATUSES, STEPS, STATUS_IDS, ACTIVE_STAGES, REJECTION_LEVELS, statusInfo, isStatus, cleanUrl, atsFor, keyFor, normalise, upsert, sort, summary };
 });

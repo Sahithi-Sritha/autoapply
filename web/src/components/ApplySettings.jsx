@@ -63,7 +63,7 @@ export function ApplySettingsDialog({ open, onOpenChange }) {
           </p>
         ) : (
           <div className="grid gap-4">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className={field}><Label htmlFor="ap-first">First name</Label>
                 <Input id="ap-first" className={input} value={profile.firstName || ""} onChange={(e) => set("firstName")(e.target.value)} /></div>
               <div className={field}><Label htmlFor="ap-last">Last name</Label>
@@ -94,7 +94,7 @@ export function ApplySettingsDialog({ open, onOpenChange }) {
             <div className="grid grid-cols-[1fr_auto] items-end gap-3">
               <div className={field}><Label htmlFor="ap-min">Apply at a fit score of at least</Label>
                 <div className="flex items-center gap-2">
-                  <Input id="ap-min" type="number" min="40" max="95" className={input + " w-20"} value={profile.minScore ?? 70}
+                  <Input id="ap-min" type="number" min="40" max="95" className={input + " w-20"} value={profile.minScore ?? 80}
                     onChange={(e) => set("minScore")(Number(e.target.value))} />
                   <span className="text-sm text-muted-foreground">/100 — below it you get a note instead of an application</span>
                 </div>

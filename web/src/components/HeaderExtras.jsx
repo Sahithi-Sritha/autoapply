@@ -6,7 +6,7 @@
 // featured.json means the piece is simply absent, never a broken or empty one. The one
 // exception is feedback that fails to send, which says so.
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightIcon, ArrowUpRightIcon, CircleAlertIcon, HeartIcon, MessageSquareIcon, MoonIcon, SparklesIcon, SunIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpRightIcon, CircleAlertIcon, HeartIcon, MessageSquareIcon, MoonIcon, RefreshCwIcon, SparklesIcon, SunIcon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -57,6 +57,74 @@ export function ThemeToggle() {
     <Tip label={label}>
       <Button id="theme-toggle" type="button" variant="ghost" size="icon-sm" aria-label={label} aria-pressed={isDark} onClick={toggleTheme}>
         {isDark ? <MoonIcon /> : <SunIcon />}
+      </Button>
+    </Tip>
+  );
+}
+
+// ---- manual refresh: triggers scrape + build + deploy workflow (or local scrape) ----
+const ADMIN_KEY_STORE = "vc-directory-admin-key";
+export function RefreshSite({ inMenu = false, className, onDone }) {
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    if (busy) return;
+    let key = "";
+    try { key = localStorage.getItem(ADMIN_KEY_STORE) || ""; } catch { /* private mode */ }
+    const send = (target, k) => fetch(target, {
+      method: "POST",
+      headers: k ? { "x-admin-key": k } : {},
+    });
+    setBusy(true);
+    try {
+      let target = "api/scrape";
+      let r = await send(target, key);
+      let body = await r.json().catch(() => null);
+      if (!r.ok && (r.status === 403 || r.status === 404 || r.status === 405) && !body?.error && ENDPOINT) {
+        target = `${ENDPOINT}/api/scrape`;
+        r = await send(target, key);
+        body = await r.json().catch(() => null);
+      }
+      if (r.status === 401) {
+        const entered = window.prompt("Admin key (SCRAPE_ADMIN_KEY) to trigger full scrape & deploy:");
+        if (!entered) return;
+        key = entered;
+        r = await send(target, key);
+        body = await r.json().catch(() => null);
+      }
+      body = body || {};
+      if (r.ok) {
+        if (key) try { localStorage.setItem(ADMIN_KEY_STORE, key); } catch { /* private mode */ }
+        toast.success(body.local
+          ? "Scrape started locally — fresh listings will appear when it finishes."
+          : "Refresh started — GitHub Actions is scraping and redeploying the site.");
+        onDone?.();
+      } else if (r.status === 401) {
+        try { localStorage.removeItem(ADMIN_KEY_STORE); } catch { /* private mode */ }
+        toast.error("Wrong admin key.");
+      } else {
+        toast.error(body.error || `Could not start refresh (${r.status}).`);
+      }
+    } catch {
+      toast.error("Could not reach the refresh API.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (inMenu) {
+    return (
+      <Button type="button" variant="outline" className={cn("h-11 w-full justify-start", className)} onClick={run} disabled={busy}>
+        <RefreshCwIcon aria-hidden="true" className={cn(busy && "animate-spin")} />
+        <span>{busy ? "Starting refresh…" : "Refresh jobs & deploy"}</span>
+      </Button>
+    );
+  }
+  return (
+    <Tip label="Refresh jobs (scrape & deploy)">
+      <Button id="refresh-site" type="button" variant="ghost" size="icon-sm" className={className}
+        aria-label="Refresh jobs and deploy" disabled={busy} onClick={run}>
+        <RefreshCwIcon aria-hidden="true" className={cn(busy && "animate-spin")} />
       </Button>
     </Tip>
   );

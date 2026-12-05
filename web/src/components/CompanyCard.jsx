@@ -82,7 +82,7 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
         {/* Under the name, so it lines up with it rather than with the logo. A pin, not a
             bold label: the cities are a fact like the ones above, not a heading. */}
         {cities.length ? (
-          <span className="cg-cities pl-12 text-sm text-muted-foreground">
+          <span className="cg-cities pl-0 text-sm text-muted-foreground sm:pl-12">
             <span className="cg-label sr-only">Hiring in </span>
             <MapPinIcon aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />
             <DotList items={cities.map(([c, k]) => ({

@@ -1,7 +1,7 @@
 // Google's sign-in button, the account menu in the header, and the popup that asks for
 // sign-in before a resume upload.
 import { useEffect, useRef, useState } from "react";
-import { FileCheck2Icon, LogOutIcon, XIcon } from "lucide-react";
+import { FileCheck2Icon, LogInIcon, LogOutIcon, Settings2Icon, XIcon } from "lucide-react";
 import { cn } from "cn";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -15,10 +15,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { closeResumeSignIn, onButtonThemeChange, renderGoogleButton, signOut, useAuth } from "../lib/auth.js";
+import { closeResumeSignIn, onButtonThemeChange, openSignIn, renderGoogleButton, signOut, useAuth } from "../lib/auth.js";
 import { Tip } from "./HeaderExtras.jsx";
 import { ApplySettingsDialog } from "./ApplySettings.jsx";
-import { Settings2Icon } from "lucide-react";
 
 /**
  * Google's own button, drawn by GIS into a host element and redrawn when the theme changes.
@@ -26,9 +25,9 @@ import { Settings2Icon } from "lucide-react";
  * the reason. The header has no room for a sentence, and the sign-in popup, which
  * isn't quiet, says why at the moment it matters.
  */
-export function GoogleButton({ className = "", options, id, quiet = false }) {
+export function GoogleButton({ className = "", options, id, quiet = false, fallback = null }) {
   const host = useRef(null);
-  const { enabled } = useAuth();
+  const { enabled, configError } = useAuth();
   const [failed, setFailed] = useState("");
   const key = JSON.stringify(options || {});
 
@@ -44,8 +43,11 @@ export function GoogleButton({ className = "", options, id, quiet = false }) {
   // scheme light stops its transparent margins painting a white rectangle in dark mode.
   const cls = cn(className, "google-signin scheme-only-light");
   const off = "auth-off text-sm text-muted-foreground";
-  if (!enabled) return <div className={cls} id={id}><p className={off}>Sign-in isn't set up on this server yet.</p></div>;
-  if (failed) return quiet ? null : <div className={cls} id={id}><p className={off}>{failed}</p></div>;
+  if (!enabled) {
+    if (quiet) return fallback;
+    return <div className={cls} id={id}><p className={off}>{configError || "Sign-in isn't set up on this server yet."}</p></div>;
+  }
+  if (failed) return quiet ? fallback : <div className={cls} id={id}><p className={off}>{failed}</p></div>;
   return <div ref={host} className={cls} id={id}></div>;
 }
 
@@ -68,20 +70,31 @@ function Face({ account, className }) {
  * or when Google's script cannot load, nothing.
  */
 export function AccountSlot() {
-  const { enabled, account } = useAuth();
+  const { enabled, account, configError } = useAuth();
+  const fallbackBtn = (
+    <Button type="button" variant="outline" size="sm" className="account-signin-fallback h-8 gap-1.5 px-2.5"
+      aria-label="Sign in with Google" onClick={openSignIn}>
+      <LogInIcon aria-hidden="true" className="size-3.5" />
+      <span className="hidden lg:inline">Sign in</span>
+    </Button>
+  );
 
   let body = null;
   if (enabled && !account) {
     body = (
       <>
         {/* Two drawings of the same GIS button: the words where there is room for them,
-            the icon-only one under md. Both stay quiet if Google's script is blocked. */}
-        <GoogleButton quiet className="account-signin hidden md:flex md:items-center"
+            the icon-only one under lg. If GIS fails or is blocked, fall back to a Sign in
+            button that opens the dialog with status/retry. */}
+        <GoogleButton quiet fallback={fallbackBtn} className="account-signin hidden lg:flex lg:items-center"
           id="account-signin" options={{ type: "standard", text: "signin_with", shape: "pill", size: "medium" }} />
-        <GoogleButton quiet className="account-signin-icon flex min-h-8 min-w-8 items-center justify-center md:hidden"
+        <GoogleButton quiet fallback={<span className="lg:hidden">{fallbackBtn}</span>}
+          className="account-signin-icon flex min-h-8 min-w-8 items-center justify-center lg:hidden"
           id="account-signin-icon" options={{ type: "icon", shape: "circle", size: "medium" }} />
       </>
     );
+  } else if (!enabled && configError && !account) {
+    body = fallbackBtn;
   } else if (enabled && account) {
     body = (
       <DropdownMenu>
@@ -92,7 +105,7 @@ export function AccountSlot() {
             </Button>
           </DropdownMenuTrigger>
         </Tip>
-        <DropdownMenuContent align="end" collisionPadding={16} className="account-panel w-72">
+        <DropdownMenuContent align="end" collisionPadding={16} className="account-panel w-72 max-w-[calc(100vw-2rem)]">
           <DropdownMenuLabel className="flex items-center gap-3 py-2 font-normal">
             <Face account={account} className="size-9" />
             <span className="flex min-w-0 flex-col">
@@ -141,8 +154,9 @@ function ApplySettingsItem() {
 }
 
 export function ResumeSignInDialog() {
-  const { signInOpen, error } = useAuth();
+  const { signInOpen, signInReason, error } = useAuth();
   const opener = useRef(null);
+  const forAccount = signInReason === "account";
 
   return (
     <Dialog open={signInOpen} onOpenChange={(open) => { if (!open) closeResumeSignIn(); }}>
@@ -165,9 +179,13 @@ export function ResumeSignInDialog() {
           <XIcon />
         </Button>
         <DialogHeader>
-          <DialogTitle id="resume-signin-title" className="pr-8 text-lg font-semibold">Sign in to upload your resume</DialogTitle>
+          <DialogTitle id="resume-signin-title" className="pr-8 text-lg font-semibold">
+            {forAccount ? "Sign in with Google" : "Sign in to upload your resume"}
+          </DialogTitle>
           <p id="resume-signin-description" className="text-sm leading-relaxed text-muted-foreground">
-            Sign in with Google to save your resume and analyze how it matches this job.
+            {forAccount
+              ? "Sign in with Google to sync your saved jobs, filters, resumes, and auto-apply settings."
+              : "Sign in with Google to save your resume and analyze how it matches this job."}
           </p>
         </DialogHeader>
         <GoogleButton className="match-signin min-h-10" options={{ size: "large", text: "continue_with" }} />

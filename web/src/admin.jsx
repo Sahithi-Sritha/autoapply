@@ -15,6 +15,7 @@ import SiteFooter from "./components/SiteFooter.jsx";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CONTAINER } from "./lib/layout.js";
+import { ENDPOINT } from "./lib/api.js";
 
 const KEY_STORE = "vc-directory-admin-key";
 const relative = (iso) => {
@@ -61,8 +62,14 @@ export default function Admin() {
 
   const load = async () => {
     try {
-      const r = await fetch("api/scrape", { cache: "no-store" });
-      setStatus(await r.json());
+      let r = await fetch("api/scrape", { cache: "no-store" });
+      let data = await r.json().catch(() => null);
+      if ((!r.ok || !data) && (r.status === 403 || r.status === 404 || r.status === 405 || !data) && ENDPOINT) {
+        r = await fetch(`${ENDPOINT}/api/scrape`, { cache: "no-store" });
+        data = await r.json().catch(() => null);
+      }
+      if (!data) throw new Error("Invalid response");
+      setStatus(data);
     } catch {
       setStatus({ configured: false, error: "Could not reach the scrape API.", runs: [] });
     }
@@ -89,8 +96,13 @@ export default function Admin() {
     if (!key) { toast.error("Enter the admin key first."); return; }
     setDispatching(true);
     try {
-      const r = await fetch("api/scrape", { method: "POST", headers: { "x-admin-key": key } });
-      const body = await r.json().catch(() => ({}));
+      let r = await fetch("api/scrape", { method: "POST", headers: { "x-admin-key": key } });
+      let body = await r.json().catch(() => null);
+      if (!r.ok && (r.status === 403 || r.status === 404 || r.status === 405) && !body?.error && ENDPOINT) {
+        r = await fetch(`${ENDPOINT}/api/scrape`, { method: "POST", headers: { "x-admin-key": key } });
+        body = await r.json().catch(() => null);
+      }
+      body = body || {};
       if (r.ok) {
         try { localStorage.setItem(KEY_STORE, key); } catch { /* private mode */ }
         toast.success(body.local ? "Scrape started on this machine." : "Scrape dispatched — GitHub Actions is picking it up.");
@@ -111,14 +123,14 @@ export default function Admin() {
     <>
       <SiteHeader active={null} country={null} account={false} counter={false} />
       <div className={CONTAINER}>
-        <div className="mx-auto max-w-2xl pt-10 pb-4 md:pt-14">
-          <h1 id="content" tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">Scrape dashboard</h1>
-          <p className="mt-3 text-lg text-muted-foreground">
+        <div className="mx-auto max-w-2xl pt-6 pb-4 sm:pt-10 md:pt-14">
+          <h1 id="content" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl">Scrape dashboard</h1>
+          <p className="mt-3 text-base text-muted-foreground sm:text-lg">
             The listings are scraped twice daily on GitHub Actions. This page can also start a run right now, and shows how the recent ones went.
           </p>
 
           <section className="mt-8 flex flex-wrap items-end gap-3">
-            <div className="min-w-56 flex-1">
+            <div className="min-w-0 flex-1 basis-56">
               <label htmlFor="admin-key" className="mb-1.5 block text-sm font-medium">Admin key</label>
               <Input id="admin-key" type="password" value={key} onChange={(e) => setKey(e.target.value)}
                 placeholder={status?.local ? "optional locally" : "SCRAPE_ADMIN_KEY"} autoComplete="off" />

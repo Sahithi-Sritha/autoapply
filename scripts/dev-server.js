@@ -315,6 +315,8 @@ const server = http.createServer(async (req, res) => {
           title: result.title || job?.title,
           company: result.company || job?.company,
           status: result.status,
+          matchScore: job?.matchScore,
+          tailoredKeywords: job?.tailoredKeywords,
           // What went into the form, which file was uploaded, and what the bot would not
           // answer — the record the Applied page draws, so it never has to guess.
           resume: result.resume || undefined,
@@ -323,6 +325,19 @@ const server = http.createServer(async (req, res) => {
         }));
       } catch (err) {
         console.error("applied: could not record", err.message);
+      }
+      if (account) {
+        await applyStore.notify(account.id, {
+          kind: result.status === "submitted" ? "applied" : "needs_review",
+          jobId: typeof job?.id === "string" ? job.id : null,
+          jobUrl: url,
+          title: result.status === "submitted"
+            ? `Applied: ${result.title || job?.title || url}`
+            : `Needs review: ${result.title || job?.title || url}`,
+          body: result.status === "submitted"
+            ? `${result.company || job?.company || ""} — ${result.detail || "Application submitted."}`
+            : (result.detail || "Form needs manual review."),
+        }).catch(() => {});
       }
     }
     return sendJson(res, 200, result);
@@ -348,15 +363,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { error: `Send one of: ${appliedJobs.STATUS_IDS.join(", ")}.` });
     }
     const existing = (await readApplied()).find((item) => item.id === appliedJobs.keyFor(url));
-    if (!existing) return sendJson(res, 404, { error: "That posting is not on the applied list." });
     const changed = await updateApplied((list) => appliedJobs.upsert(list, {
       url,
       status: input.status,
+      rejectedAtStage: typeof input.rejectedAtStage === "string" ? input.rejectedAtStage : undefined,
+      matchScore: input.matchScore,
+      tailoredKeywords: input.tailoredKeywords,
       note: typeof input.note === "string" ? input.note : undefined,
-      title: existing.title,
-      company: existing.company,
-      ats: existing.ats,
-      appliedAt: existing.appliedAt,
+      title: existing?.title || input.title,
+      company: existing?.company || input.company,
+      ats: existing?.ats || input.ats,
+      appliedAt: existing?.appliedAt,
     }));
     return sendJson(res, 200, { application: changed.record, summary: appliedJobs.summary(changed.list) });
   }
@@ -410,7 +427,7 @@ const server = http.createServer(async (req, res) => {
     return shard ? sendJson(res, 200, shard) : sendJson(res, 404, { error: "No descriptions in that shard" });
   }
 
-  if (/^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor)(\/|$)/.test(route)) {
+  if (/^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor|push)(\/|$)/.test(route)) {
     try {
       const [status, body, headers] = await handleAccountApi(req, route, new URL(req.url, "http://localhost").searchParams);
       if (Buffer.isBuffer(body)) {

@@ -6,6 +6,7 @@
 
 const crypto = require("crypto");
 const { Pool } = require("pg");
+const appliedJobs = require("../../shared/applied");
 
 const JOB_ID_RE = /^[\w.:-]{1,300}$/;
 const MAX_KEYWORDS = 40;
@@ -63,7 +64,7 @@ function createStore(pool) {
         firstName: r.first_name, lastName: r.last_name, email: r.email, phone: r.phone,
         linkedinUrl: r.linkedin_url, portfolioUrl: r.portfolio_url,
         roles: Array.isArray(r.roles) ? r.roles : [], level: r.level,
-        autoApply: !!r.auto_apply, minScore: Number(r.min_score) || 70,
+        autoApply: !!r.auto_apply, minScore: Number(r.min_score) || 80,
         updatedAt: Number(r.updated_at),
       };
     },
@@ -101,7 +102,7 @@ function createStore(pool) {
       }
       let autoApply = prev.autoApply || false;
       if (b?.auto_apply !== undefined) autoApply = !!b.auto_apply;
-      let minScore = prev.minScore || 70;
+      let minScore = prev.minScore || 80;
       if (b?.min_score !== undefined) {
         const n = Number(b.min_score);
         if (!Number.isInteger(n) || n < 40 || n > 95) throw fail(400, "The minimum fit score must be between 40 and 95.");
@@ -225,6 +226,120 @@ function createStore(pool) {
         [a, list, Date.now()]
       );
       return { ok: true, marked: rowCount };
+    },
+
+    // ---- tracked applications ---------------------------------------------
+    async resolveRunnerAccountId() {
+      const prof = await q(
+        `SELECT account_id FROM apply_profiles ORDER BY auto_apply DESC, updated_at DESC LIMIT 1`
+      );
+      if (prof.rows[0]?.account_id) return prof.rows[0].account_id;
+      const acc = await q(`SELECT id FROM accounts ORDER BY last_login_at DESC LIMIT 1`);
+      return acc.rows[0]?.id || "owner";
+    },
+
+    async listApplications(accountId) {
+      const a = checkAccount(accountId);
+      const { rows } = await q(
+        `SELECT * FROM applications WHERE account_id = $1 OR account_id = 'owner' ORDER BY updated_at DESC LIMIT 500`,
+        [a]
+      );
+      const mapped = rows.map((r) => ({
+        id: r.id,
+        url: r.url,
+        title: r.title || "",
+        company: r.company || "",
+        ats: r.ats || null,
+        status: r.status || "submitted",
+        rejectedAtStage: r.rejected_at_stage || null,
+        matchScore: r.match_score == null ? null : Number(r.match_score),
+        tailoredKeywords: Array.isArray(r.tailored_keywords) ? r.tailored_keywords : [],
+        note: r.note || "",
+        resume: r.resume || "",
+        filled: Array.isArray(r.filled) ? r.filled : [],
+        questions: Array.isArray(r.questions) ? r.questions : [],
+        appliedAt: r.applied_at ? new Date(Number(r.applied_at)).toISOString() : null,
+        updatedAt: new Date(Number(r.updated_at)).toISOString(),
+        history: Array.isArray(r.history) ? r.history : [],
+      }));
+      // Deduplicate by id, preferring the account's own row over 'owner' fallback.
+      const byId = new Map();
+      for (let i = 0; i < rows.length; i++) {
+        const id = mapped[i].id;
+        if (!byId.has(id) || rows[i].account_id === a) byId.set(id, mapped[i]);
+      }
+      return appliedJobs.sort([...byId.values()]);
+    },
+
+    async upsertApplication(accountId, input) {
+      const a = checkAccount(accountId);
+      const url = appliedJobs.cleanUrl(input?.url) || String(input?.url || "").trim();
+      if (!/^https?:\/\//i.test(url)) throw fail(400, "A posting URL is required.");
+      const current = await this.listApplications(a);
+      const res = appliedJobs.upsert(current, { ...input, url }, Date.now());
+      const rec = res.record;
+      await q(
+        `INSERT INTO applications (
+           account_id, id, url, title, company, ats, status, rejected_at_stage,
+           match_score, tailored_keywords, note, resume, filled, questions,
+           applied_at, updated_at, history
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         ON CONFLICT (account_id, id) DO UPDATE SET
+           url=EXCLUDED.url, title=EXCLUDED.title, company=EXCLUDED.company, ats=EXCLUDED.ats,
+           status=EXCLUDED.status, rejected_at_stage=EXCLUDED.rejected_at_stage,
+           match_score=EXCLUDED.match_score, tailored_keywords=EXCLUDED.tailored_keywords,
+           note=EXCLUDED.note, resume=EXCLUDED.resume, filled=EXCLUDED.filled,
+           questions=EXCLUDED.questions, applied_at=EXCLUDED.applied_at,
+           updated_at=EXCLUDED.updated_at, history=EXCLUDED.history`,
+        [
+          a, rec.id, rec.url, rec.title || null, rec.company || null, rec.ats || null,
+          rec.status, rec.rejectedAtStage || null, rec.matchScore, JSON.stringify(rec.tailoredKeywords || []),
+          rec.note || null, rec.resume || null, JSON.stringify(rec.filled || []),
+          JSON.stringify(rec.questions || []),
+          rec.appliedAt ? Date.parse(rec.appliedAt) : null,
+          Date.parse(rec.updatedAt) || Date.now(),
+          JSON.stringify(rec.history || []),
+        ]
+      );
+      const nextList = await this.listApplications(a);
+      return { record: rec, list: nextList, summary: appliedJobs.summary(nextList) };
+    },
+
+    // ---- web push subscriptions -------------------------------------------
+    async savePushSubscription(accountId, sub, userAgent) {
+      const a = checkAccount(accountId);
+      const endpoint = typeof sub?.endpoint === "string" ? sub.endpoint.trim() : "";
+      const p256dh = typeof sub?.keys?.p256dh === "string" ? sub.keys.p256dh.trim() : "";
+      const auth = typeof sub?.keys?.auth === "string" ? sub.keys.auth.trim() : "";
+      if (!/^https:\/\//i.test(endpoint) || endpoint.length > 2048 || !p256dh || !auth) {
+        throw fail(400, "Invalid push subscription.");
+      }
+      const now = Date.now();
+      await q(
+        `INSERT INTO push_subscriptions (endpoint, account_id, p256dh, auth, user_agent, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$6)
+         ON CONFLICT (endpoint) DO UPDATE SET
+           account_id=EXCLUDED.account_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth,
+           user_agent=EXCLUDED.user_agent, updated_at=EXCLUDED.updated_at`,
+        [endpoint, a, p256dh, auth, userAgent ? String(userAgent).slice(0, 300) : null, now]
+      );
+      return { ok: true };
+    },
+
+    async removePushSubscription(accountId, endpoint) {
+      const a = checkAccount(accountId);
+      if (typeof endpoint !== "string" || !endpoint) return { ok: true };
+      await q(`DELETE FROM push_subscriptions WHERE account_id = $1 AND endpoint = $2`, [a, endpoint]);
+      return { ok: true };
+    },
+
+    async listPushSubscriptions(accountId) {
+      const a = checkAccount(accountId);
+      const { rows } = await q(
+        `SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE account_id = $1`,
+        [a]
+      );
+      return rows;
     },
   };
 }

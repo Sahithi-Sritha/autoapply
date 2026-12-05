@@ -16,8 +16,8 @@ import { adoptName, visitorId } from "./visitor.js";
 const API = "api";
 const GSI = "https://accounts.google.com/gsi/client";
 
-// { ready, enabled, account, signInOpen, error }
-let state = { ready: false, enabled: false, account: null, signInOpen: false, error: "" };
+// { ready, enabled, account, signInOpen, signInReason, error, configError }
+let state = { ready: false, enabled: false, account: null, signInOpen: false, signInReason: "upload", error: "", configError: "" };
 const listeners = new Set();
 const accountListeners = new Set();
 function set(patch) {
@@ -58,6 +58,11 @@ function loadGsi() {
       s.src = GSI;
       s.async = true;
       s.onload = () => {
+        if (!window.google?.accounts?.id) {
+          gsi = null;
+          reject(new Error("Google sign-in could not load."));
+          return;
+        }
         window.google.accounts.id.initialize({
           client_id: clientId,
           callback: (r) => onCredential(r.credential),
@@ -131,7 +136,12 @@ export async function signOut() {
 /** Sign-in is asked for only once the visitor chooses to upload a resume. */
 export function requestResumeSignIn() {
   if (state.account) return;
-  set({ signInOpen: true, error: "" });
+  set({ signInOpen: true, signInReason: "upload", error: "" });
+}
+/** Open the sign-in dialog directly from a header or menu Sign-in button. */
+export function openSignIn() {
+  if (state.account) return;
+  set({ signInOpen: true, signInReason: "account", error: "" });
 }
 export const closeResumeSignIn = () => set({ signInOpen: false, error: "" });
 
@@ -189,12 +199,16 @@ function start() {
 }
 async function load() {
   let account = null;
+  let configError = "";
   try {
     clientId = (await call("/auth/config")).clientId;
-    account = (await call("/auth/me")).account;
-  } catch {
-    // A static host has no /api/auth: sign-in is simply not offered.
+    if (clientId) account = (await call("/auth/me")).account;
+  } catch (err) {
+    // A static host without /api/* routing returns 403/404/405 for /api/auth/config.
     clientId = null;
+    if (err?.status === 403 || err?.status === 404 || err?.status === 405 || err?.status >= 500) {
+      configError = `Sign-in API returned HTTP ${err.status}. Route /api/* to the Lambda Function URL on CloudFront (scripts/configure-cloudfront.sh) or use the local dev server.`;
+    }
   }
   if (account) {
     try {
@@ -205,7 +219,7 @@ async function load() {
       if (sync.saved === null && savedItems().length) call("/sync/saved", json("PUT", { items: savedItems() })).catch(() => {});
     } catch { /* history sync is a convenience; the page works without it */ }
   }
-  set({ ready: true, enabled: !!clientId });
+  set({ ready: true, enabled: !!clientId, configError });
   signedIn(account);
   return account;
 }

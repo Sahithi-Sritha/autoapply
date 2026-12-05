@@ -520,7 +520,7 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
                   </button>
                 </div>
                 <CompanySuggestion firm={contextLabel} view={view} country={country} />
-                <div className="sort-wrap list-sort flex items-center gap-2 sm:ml-auto" id="list-sort">
+                <div className="sort-wrap list-sort ml-auto flex items-center gap-2" id="list-sort">
                   <span aria-hidden="true" className="text-sm text-muted-foreground">Sort</span>
                   <SelectMenu id="sort-select" label="Sort roles" options={SORTS} value={filters.sort} onChange={(v) => setFilters({ ...filters, sort: v })} />
                 </div>

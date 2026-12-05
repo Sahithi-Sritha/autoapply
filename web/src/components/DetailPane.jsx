@@ -34,6 +34,7 @@ import { ROLE_LABELS, compactPay, relativeDate } from "../lib/jobs.js";
 import { descriptionTree, loadDescription } from "../lib/descriptions.js";
 import { saved, useSaved } from "../lib/saved.js";
 import { withSource } from "../lib/outbound.js";
+import { ENDPOINT } from "../lib/api.js";
 import { toast } from "sonner";
 import { AcquiredNote } from "./JobRow.jsx";
 import AutoApplyReview from "./AutoApplyReview.jsx";
@@ -157,7 +158,7 @@ function AutoApplyButton({ job, compact = false }) {
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(null); // the questions awaiting an answer
 
-  const post = (key) => fetch("api/apply", {
+  const post = (endpoint, key) => fetch(endpoint, {
     method: "POST",
     headers: key ? { "content-type": "application/json", "x-admin-key": key } : { "content-type": "application/json" },
     body: JSON.stringify({ url: job.url, title: job.title, company: job.company, id: job.job_id, resume: localStorage.getItem("find-jobs-active-resume") || "" }),
@@ -171,14 +172,23 @@ function AutoApplyButton({ job, compact = false }) {
     try {
       // Sent without a key first: a 401 means the deployment refused before doing
       // anything, so it is safe to ask for the key and send the same posting again.
-      let r = await post(key);
+      // If a static CloudFront/S3 host returns 403/404/405 without JSON, fall back to ENDPOINT.
+      let target = "api/apply";
+      let r = await post(target, key);
+      let body = await r.json().catch(() => null);
+      if (!r.ok && (r.status === 403 || r.status === 404 || r.status === 405) && !body?.error && ENDPOINT) {
+        target = `${ENDPOINT}/api/apply`;
+        r = await post(target, key);
+        body = await r.json().catch(() => null);
+      }
       if (r.status === 401) {
         const entered = window.prompt("Admin key (the deployment's SCRAPE_ADMIN_KEY) — applications go out under the owner's account:");
         if (!entered) return;
         key = entered;
-        r = await post(key);
+        r = await post(target, key);
+        body = await r.json().catch(() => null);
       }
-      const body = await r.json().catch(() => ({}));
+      body = body || {};
       if (r.ok && body.status === "submitted") {
         try { localStorage.setItem("vc-directory-admin-key", key); } catch { /* private mode */ }
         toast.success(`Application submitted — ${body.company || job.company}`);
@@ -214,9 +224,13 @@ function AutoApplyButton({ job, compact = false }) {
   return (
     <>
       <Button variant="outline" size={compact ? "sm" : "default"} className="detail-autoapply" onClick={onClick} disabled={busy}
-        title="Fill and submit this application automatically (alpha-hunt)">
+        aria-label="Auto-apply for me" title="Fill and submit this application automatically (alpha-hunt)">
         <Sparkles aria-hidden />
-        <span>Auto-apply{compact ? null : <span className="apply-more"> for me</span>}</span>
+        {compact ? (
+          <><span className="hidden sm:inline">Auto-apply</span><span className="sm:hidden">Auto</span></>
+        ) : (
+          <span>Auto-apply<span className="apply-more"> for me</span></span>
+        )}
       </Button>
       <AutoApplyReview questions={review} job={job} onClose={() => setReview(null)}
         onRetry={() => { setReview(null); onClick(); }} />
@@ -291,7 +305,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
   // edges. Scroll padding keeps whatever focus scrolls to clear of the slim bar.
   const cls = cn(
     "job-detail", open && "is-open", narrowColumn && "is-narrow-column",
-    "min-w-0 overflow-y-auto overscroll-contain px-(--pane-x) pb-12 text-card-foreground [--pane-x:1rem] scroll-pt-16 [overflow-anchor:none] [scrollbar-gutter:stable]",
+    "min-w-0 overflow-y-auto overscroll-contain px-(--pane-x) pb-[calc(3rem+env(safe-area-inset-bottom,0px))] text-card-foreground [--pane-x:1rem] scroll-pt-16 [overflow-anchor:none] [scrollbar-gutter:stable]",
     // Beside the list: a card docked 12px under the toolbar, reaching 12px short of the
     // window's foot, that scrolls on its own.
     "min-[1100px]:sticky min-[1100px]:top-[calc(var(--header-height)_+_var(--toolbar-height,0px)_+_0.75rem)]",
@@ -333,7 +347,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
       <div className="detail-bar-anchor sticky top-0 z-20 -mx-(--pane-x) h-0">
         <div id="detail-bar" inert={!barShown}
           className={cn(
-            "detail-bar absolute inset-x-0 top-0 flex items-center gap-3 border-b px-(--pane-x) py-2 backdrop-blur-sm",
+            "detail-bar absolute inset-x-0 top-0 flex items-center gap-2 border-b px-(--pane-x) py-2 backdrop-blur-sm sm:gap-3",
             sheet ? "bg-background" : "bg-card",
             barShown ? "is-shown opacity-100" : "pointer-events-none -translate-y-1.5 opacity-0",
             "motion-safe:transition-[opacity,translate] motion-safe:duration-150 motion-safe:ease-out",
@@ -343,7 +357,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
             <p className="detail-bar-title truncate text-sm font-semibold leading-5">{job.title}</p>
             <p className="detail-bar-sub truncate text-xs leading-4 text-muted-foreground">{job.company}{place ? ` · ${place}` : ""}</p>
           </div>
-          <div className="detail-actions flex shrink-0 items-center gap-2">
+          <div className="detail-actions flex shrink-0 items-center gap-1.5 sm:gap-2">
             <SaveButton job={job} isSaved={isSaved} size="icon-sm" />
             <AutoApplyButton job={job} compact />
             <ApplyLink job={job} compact />

@@ -335,3 +335,40 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications (account_id, created_at DESC);
+
+-- Tracked applications (both per-account and automated runner outcomes), including
+-- stage progression (submitted -> oa -> screening -> interview -> offer / rejected),
+-- rejection stage, match score, and tailored ATS keywords.
+CREATE TABLE IF NOT EXISTS applications (
+  account_id        TEXT NOT NULL,
+  id                TEXT NOT NULL,
+  url               TEXT NOT NULL,
+  title             TEXT,
+  company           TEXT,
+  ats               TEXT,
+  status            TEXT NOT NULL DEFAULT 'submitted',
+  rejected_at_stage TEXT,
+  match_score       SMALLINT,
+  tailored_keywords JSONB NOT NULL DEFAULT '[]',
+  note              TEXT,
+  resume            TEXT,
+  filled            JSONB NOT NULL DEFAULT '[]',
+  questions         JSONB NOT NULL DEFAULT '[]',
+  applied_at        BIGINT,
+  updated_at        BIGINT NOT NULL,
+  history           JSONB NOT NULL DEFAULT '[]',
+  PRIMARY KEY (account_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_applications_updated ON applications (account_id, updated_at DESC);
+
+-- Web Push subscriptions for PWA mobile/desktop notifications.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint   TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  user_agent TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_account ON push_subscriptions (account_id);

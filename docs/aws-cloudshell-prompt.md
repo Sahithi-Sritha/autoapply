@@ -217,3 +217,9 @@ values anywhere in your output. Then tell me the single next thing I should do.
    the suspect, and the CloudWatch log line names which.
 3. Any code change (a new route, a new environment variable the code reads) still needs
    the manual release in README → **Releasing the API**; environment changes alone do not.
+4. When serving the site from CloudFront (`E2UWC3H0KQG837`), run `bash scripts/configure-cloudfront.sh`
+   so `/api/auth/*`, `/api/apply*`, `/api/applied`, `/api/scrape`, `/api/sync*`,
+   `/api/resumes*`, `/api/match*`, `/api/tailor*`, `/api/notifications*`, `/api/push*`,
+   and `/api/telegram/*` route to the Lambda Function URL instead of hitting S3 (403).
+5. To enable the Telegram bot (interactive link auto-apply + alerts), run
+   `bash scripts/setup-telegram.sh` in Cloud Shell.
