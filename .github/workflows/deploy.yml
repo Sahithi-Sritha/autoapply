@@ -175,15 +175,6 @@ jobs:
       # while the scraper kept running — a stale job list with no outward sign anything
       # was wrong. S3 above keeps the AWS copy current so the cutover stays a DNS change
       # and nothing else. Delete this step once DNS points at CloudFront.
-      - name: Deploy to Cloudflare Pages
-        # Optional: the worker only adds the deployed site's Auto-apply dispatch and
-        # analytics sync. A repo without Cloudflare credentials still deploys the site.
-        continue-on-error: true
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=find-jobs --branch=main
 
       - name: Invalidate CloudFront
         env:
