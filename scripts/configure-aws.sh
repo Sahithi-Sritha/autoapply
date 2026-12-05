@@ -146,7 +146,7 @@ if [ "$CHECK_ONLY" != "1" ] && { [ -n "$(missing_from_env VAPID_PUBLIC_KEY)" ] |
       const ecdh = crypto.createECDH("prime256v1");
       ecdh.generateKeys();
       fs.appendFileSync(process.argv[1],
-        `VAPID_PUBLIC_KEY=${ecdh.getPublicKey(null, "base64url")}\n` +
+        `VAPID_PUBLIC_KEY=${ecdh.getPublicKey().toString("base64url")}\n` +
         `VAPID_PRIVATE_KEY=${ecdh.getPrivateKey().toString("base64url")}\n`
       );
     ' "$kv_file"
