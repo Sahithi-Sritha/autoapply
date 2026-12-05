@@ -10,14 +10,10 @@
     - "us person"
     - "export controls"
     - "citizen, green card holder"
-  answer: "<YES or NO — are you a US Person? If NO, do not apply to this role>"
+  answer: "<No>"
 
 - match:
     - "why are you interested in working at"
     - "why do you want to work at"
     - "why apex"
   answer: "<2-3 genuine sentences about why Apex Space specifically>"
-
-- match:
-  - are you currently in bangalore and willing to work on-site
-  answer: not in bangalore but willing to relocate and work on site
