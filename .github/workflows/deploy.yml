@@ -158,13 +158,13 @@ jobs:
           # --delete so a file removed from the build leaves the bucket too. The short
           # max-age is what lets a scrape land within minutes; CloudFront still serves
           # from cache until the invalidation below clears it.
-          aws s3 sync dist/ s3://find-jobs-site-075521919080/ --delete \
+          aws s3 sync dist/ s3://find-jobs-site-415711734128/ --delete \
             --cache-control "public, max-age=300, must-revalidate" \
             --exclude "*.woff2" --exclude "assets/*" --exclude "_scraper/*" --only-show-errors
           # Fonts, and the pages' scripts and styles under assets/, are content-addressed
           # by name and never change under the same URL. Earlier builds' assets are left
           # in place, so a page cached before this deploy can still load its scripts.
-          aws s3 sync dist/ s3://find-jobs-site-075521919080/ \
+          aws s3 sync dist/ s3://find-jobs-site-415711734128/ \
             --exclude "*" --include "*.woff2" --include "assets/*" \
             --cache-control "public, max-age=31536000, immutable" --only-show-errors
 
@@ -192,5 +192,5 @@ jobs:
         # allowance, so this is well inside it at two scheduled runs a day.
         run: |
           aws cloudfront create-invalidation \
-            --distribution-id E1ST056VLPSM75 --paths "/*" \
+            --distribution-id E2UWC3H0KQG837 --paths "/*" \
             --query 'Invalidation.[Id,Status]' --output text
