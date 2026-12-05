@@ -16,7 +16,8 @@
 // row has no room for it), Feedback, the theme toggle and the account. Under md
 // the four links fold into a menu at the right end and the switcher shortens to "US";
 // below 380 px the logo drops its wordmark, so the row never scrolls the page sideways.
-import { CompassIcon, MenuIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CompassIcon, MenuIcon, XIcon, GlobeIcon } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +26,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetTrigger,
+  SheetClose,
+} from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
 import { CONTAINER } from "@/lib/layout.js";
 import { COUNTRIES, chosenCountry } from "@/lib/country.js";
@@ -32,6 +39,8 @@ import { AccountSlot } from "./Account.jsx";
 import { NotificationsSlot } from "./Notifications.jsx";
 import { CountrySwitcher } from "./Country.jsx";
 import { Counter, Feedback, ThemeToggle, Tip } from "./HeaderExtras.jsx";
+import { useAuth } from "@/lib/auth.js";
+import { GoogleButton } from "./Account.jsx";
 
 /** The list a visitor means by "Jobs": this page's country, else the one they chose. */
 function listHref(country) {
@@ -40,12 +49,15 @@ function listHref(country) {
 }
 
 export default function SiteHeader({ active = null, country = null, account = true, counter = true }) {
+  const { enabled, account: userAccount } = useAuth();
   const jobs = listHref(country);
   const nav = [
     { key: "jobs", href: jobs, label: "Jobs" },
+    { key: "in", href: "in.html", label: "India Jobs" },
     { key: "investors", href: "firms.html", label: "Investors" },
     { key: "applied", href: "applied.html", label: "Applied" },
     { key: "about", href: "about.html", label: "About" },
+    { key: "admin", href: "admin.html", label: "Admin" },
   ];
   const current = (key) => (key === active ? "page" : undefined);
 
@@ -78,22 +90,45 @@ export default function SiteHeader({ active = null, country = null, account = tr
           <Feedback />
           <ThemeToggle />
           {account ? <><NotificationsSlot /><AccountSlot /></> : null}
-          <DropdownMenu>
-            <Tip label="Menu">
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="Menu">
-                  <MenuIcon />
-                </Button>
-              </DropdownMenuTrigger>
-            </Tip>
-            <DropdownMenuContent align="end" collisionPadding={16} className="w-44">
-              {nav.map((n) => (
-                <DropdownMenuItem key={n.key} asChild className="aria-[current=page]:bg-muted aria-[current=page]:font-medium">
-                  <a href={n.href} aria-current={current(n.key)}>{n.label}</a>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="Menu">
+                <MenuIcon />
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="right" className="w-72 p-0">
+              <div className="flex h-full flex-col">
+                <div className="flex items-center justify-between border-b p-4">
+                  <h3 className="text-lg font-semibold">Menu</h3>
+                  <SheetClose asChild>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Close menu">
+                      <XIcon />
+                    </Button>
+                  </SheetClose>
+                </div>
+                <nav aria-label="Mobile" className="flex-1 overflow-y-auto p-4 space-y-2">
+                  {nav.map((n) => (
+                    <Button key={n.key} asChild variant="ghost" className={cn(
+                      "w-full justify-start text-left",
+                      n.key === active && "bg-muted font-medium"
+                    )}>
+                      <a href={n.href} aria-current={current(n.key)}>{n.label}</a>
+                    </Button>
+                  ))}
+                  <Separator className="my-2" />
+                  <CountrySwitcher country={country} className="w-full justify-start" />
+                  {enabled && !userAccount && (
+                    <div className="pt-2 border-t">
+                      <GoogleButton
+                        className="w-full"
+                        options={{ type: "standard", text: "signin_with", shape: "pill", size: "large" }}
+                      />
+                    </div>
+                  )}
+                </nav>
+              </div>
+            </SheetContent>
+          </Sheet>
         </div>
       </div>
     </header>
