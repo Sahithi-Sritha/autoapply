@@ -126,6 +126,16 @@ done
 printf 'PGSSL=on\n' >> "$kv_file"
 printf 'SITE_ORIGIN=%s\n' "$SITE" >> "$kv_file"
 
+# Gemini retired gemini-2.5-flash-lite for new users (404 on every call). Force the
+# current model even when an older value is already on the Lambda.
+if [ "$CHECK_ONLY" != "1" ]; then
+  current_model=$(python3 -c 'import json,sys;print((json.load(open(sys.argv[1])) or {}).get("GEMINI_MODEL",""))' "$env_json")
+  if [ -z "$current_model" ] || [ "$current_model" = "gemini-2.5-flash-lite" ]; then
+    printf 'GEMINI_MODEL=gemini-3.5-flash-lite\n' >> "$kv_file"
+    echo "  GEMINI_MODEL: set to gemini-3.5-flash-lite (gemini-2.5-flash-lite was retired)"
+  fi
+fi
+
 # Auto-generate VAPID keys for PWA mobile Web Push if not already set on Lambda.
 if [ "$CHECK_ONLY" != "1" ] && { [ -n "$(missing_from_env VAPID_PUBLIC_KEY)" ] || [ -n "$(missing_from_env VAPID_PRIVATE_KEY)" ]; }; then
   if have node; then

@@ -135,7 +135,7 @@ async function getOnce(model, key, body, signal) {
  * `request.body`, so its model check stays true and the stored model is honest.
  */
 async function post(body, options = {}) {
-  const model = options.model || process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+  const model = options.model || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const key = options.apiKey || process.env.GEMINI_API_KEY;
   const fetcher = options.fetch || getOnce;
   body.model = model;

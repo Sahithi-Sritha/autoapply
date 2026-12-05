@@ -28,7 +28,7 @@ const gemini = require("./gemini");
 // a running server does not switch providers mid-life, and the rubric version below
 // keeps a stored answer from one provider being reused by the other.
 const PROVIDER = (process.env.AI_PROVIDER || "jev").trim().toLowerCase() || "jev";
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const PROVIDER_TAG = PROVIDER === "gemini" ? "+gemini" : "";
 
 const MODEL = PROVIDER === "gemini" ? GEMINI_MODEL : "jev-1.13.0";

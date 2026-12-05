@@ -14,7 +14,7 @@
 const fs = require("fs");
 
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
-const MODEL = process.env.GEMINI_TAILOR_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+const MODEL = process.env.GEMINI_TAILOR_MODEL || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const MAX_RESUME = 16000;   // characters sent; resumes are capped at 60k, matching reads 16k
 const MAX_JOB = 8000;       // characters of posting text sent
 
