@@ -62,6 +62,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: us-east-1
+          SCRAPER_STATE_BUCKET: find-jobs-site-415711734128
         run: node scripts/scraper-state.js restore
 
       # Jev's answers from earlier runs (data/job-labels.json, see scraper/classify.js),
@@ -120,6 +121,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: us-east-1
+          SCRAPER_STATE_BUCKET: find-jobs-site-415711734128
         run: node scripts/scraper-state.js save
 
       - name: Save job classifications
