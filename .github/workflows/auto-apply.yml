@@ -71,7 +71,9 @@ jobs:
         run: node scripts/scraper-state.js restore
 
       - name: Generate the company list from the registry
-        run: python3 autoapply/generate-config.py
+        run: |
+          pip install PyYAML
+          python3 autoapply/generate-config.py
 
       - name: Is there anything new?
         id: pick

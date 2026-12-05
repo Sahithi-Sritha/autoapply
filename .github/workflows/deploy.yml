@@ -51,6 +51,11 @@ jobs:
           npm ci --prefix web
           npm run build --prefix web
 
+      # The Lambda tests import aws/lambda/index.mjs, which imports pg; that
+      # dependency lives in aws/lambda/node_modules (gitignored), so CI installs it.
+      - name: Install API dependencies
+        run: npm ci --prefix aws/lambda
+
       - name: Test application logic
         run: node --test test/*.test.js
 
