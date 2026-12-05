@@ -122,3 +122,43 @@ test("a rate limit is retried once, then the typed error surfaces", async () => 
   await assert.rejects(gemini.post(request.body, { fetch: limited }), (err) => err.status === 429);
   assert.equal(calls, 2);
 });
+
+test("a missing or misnamed probability table is rebuilt from the stated choice", async () => {
+  const request = requestFor(resume, job);
+  // The 3.5 flash-lite answers sometimes carry no usable probabilities at all —
+  // only a choice and a confidence. The distribution is rebuilt from that pair
+  // instead of failing the posting.
+  const noProbs = async (model, key, body) => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({ answers: Object.entries(body.questions).map(([qid, q]) => (
+      { id: qid, choice: qid.startsWith("e_") ? "none" : "shown", confidence: 0.9 }
+    )) }) }] } }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+  });
+  const result = await gemini.post(request.body, { fetch: noProbs });
+  const target = Object.keys(request.body.questions).find((id) => id.startsWith("c_"));
+  const p = result.answers[target].probabilities;
+  assert.ok(Math.abs(Object.values(p).reduce((x, y) => x + y, 0) - 1) < 0.001);
+  assert.ok(p.shown > 0.5);
+
+  // A differently-cased or padded option name still matches its criterion.
+  const sloppy = async (model, key, body) => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({ answers: Object.entries(body.questions).map(([qid, q]) => {
+      const choice = qid.startsWith("e_") ? " NONE " : " Shown ";
+      const options = Object.keys(q.criteria);
+      return { id: qid, choice, confidence: 0.9, probabilities: options.map((o, i) => ({ option: i === 0 ? choice : o, probability: i === 0 ? 0.9 : 0.1 })) };
+    }) }) }] } }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+  });
+  const sloppyResult = await gemini.post(request.body, { fetch: sloppy });
+  assert.equal(sloppyResult.answers[target].choice, "shown");
+});
+
+test("a choice outside the criteria still fails even with a confidence", async () => {
+  const request = requestFor(resume, job);
+  const badChoice = async (model, key, body) => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({ answers: Object.entries(body.questions).map(([qid, q]) => (
+      { id: qid, choice: qid === "c_q0" ? "maybe" : Object.keys(q.criteria)[0], confidence: 0.9 }
+    )) }) }] } }],
+  });
+  await assert.rejects(gemini.post(request.body, { fetch: badChoice }), (err) => err.status === 502);
+});

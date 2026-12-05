@@ -79,12 +79,29 @@ const unit = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <
 
 // The model may omit options or name ones that do not exist. What the parsers
 // downstream require is a full distribution over the question's own options, so
-// unknown options are dropped, missing ones are entered at zero, and the rest is
-// renormalized. Nothing left over means the answer is unusable.
-function distribution(pairs, allowed) {
-  const byOption = new Map((pairs || []).map((p) => [String(p.option), Number(p.probability)]));
-  const values = allowed.map((k) => (unit(byOption.get(k)) ? byOption.get(k) : 0));
-  const total = values.reduce((a, b) => a + b, 0);
+// unknown options are dropped (matched loosely first: case and surrounding
+// whitespace vary), missing ones are entered at zero, and the rest is
+// renormalized. When every probability is unusable but the answer still names a
+// choice with a confidence, that pair rebuilds the distribution — a missing
+// probability table should not fail a posting the model did answer.
+function distribution(pairs, allowed, fallback) {
+  const fold = (s) => String(s).trim().toLowerCase();
+  const loose = new Map(allowed.map((k) => [fold(k), k]));
+  const byOption = new Map();
+  for (const p of pairs || []) {
+    const key = loose.get(fold(p?.option)) ?? (allowed.includes(p?.option) ? p.option : undefined);
+    if (key !== undefined && !byOption.has(key)) byOption.set(key, Number(p.probability));
+  }
+  let values = allowed.map((k) => (unit(byOption.get(k)) ? byOption.get(k) : 0));
+  let total = values.reduce((a, b) => a + b, 0);
+  if (!(total > 0) && fallback) {
+    const choice = loose.get(fold(fallback.choice)) ?? (allowed.includes(fallback.choice) ? fallback.choice : undefined);
+    if (choice !== undefined && unit(fallback.confidence)) {
+      const rest = allowed.length - 1;
+      values = allowed.map((k) => (k === choice ? fallback.confidence : (rest ? (1 - fallback.confidence) / rest : 0)));
+      total = values.reduce((a, b) => a + b, 0);
+    }
+  }
   if (!(total > 0)) throw fail(502, "The matching service returned an invalid assessment.");
   const out = {};
   allowed.forEach((k, i) => { out[k] = values[i] / total; });
@@ -93,15 +110,24 @@ function distribution(pairs, allowed) {
 
 function answerOf(raw, question) {
   const allowed = Object.keys(question.criteria);
-  if (!raw || typeof raw.choice !== "string" || !allowed.includes(raw.choice) || !unit(raw.confidence)) {
+  const choice = looseChoice(raw?.choice, allowed);
+  if (!choice || !unit(raw.confidence)) {
     throw fail(502, "The matching service returned an invalid answer.");
   }
   return {
     type: "choice",
-    choice: raw.choice,
+    choice,
     confidence: raw.confidence,
-    probabilities: distribution(raw.probabilities, allowed),
+    probabilities: distribution(raw.probabilities, allowed, { choice: raw.choice, confidence: raw.confidence }),
   };
+}
+
+// The model occasionally wraps an option name in punctuation or changes its case;
+// match the question's own options loosely before giving up on the answer.
+function looseChoice(value, allowed) {
+  if (allowed.includes(value)) return value;
+  const fold = String(value ?? "").trim().toLowerCase();
+  return allowed.find((k) => k.trim().toLowerCase() === fold);
 }
 
 async function getOnce(model, key, body, signal) {
