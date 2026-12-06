@@ -2,13 +2,20 @@
 #
 # One-off migration helper: deploy the export action to the Lambda and run it.
 #
-#   bash scripts/export-aws.sh
+#   bash scripts/export-aws.sh          # export every table, print the JSON
+#   bash scripts/export-aws.sh smoke    # run the Lambda's connectivity smoke test
 #
 # Prints the export JSON at the end (per-table row counts + presigned S3 URLs,
 # valid 1 h). Safe to re-run: the export is idempotent.
 set -euo pipefail
 
 FUNCTION=find-jobs-api
+ACTION='{"releaseAction":"export"}'
+OUT=/tmp/export.json
+if [ "${1:-}" = smoke ]; then
+  ACTION='{"releaseAction":"smoke"}'
+  OUT=/tmp/smoke.json
+fi
 
 cd "$(dirname "$0")/.."
 
@@ -26,9 +33,9 @@ aws lambda update-function-code --function-name "$FUNCTION" --zip-file fileb://a
 aws lambda wait function-updated-v2 --function-name "$FUNCTION"
 echo "deployed."
 
-echo "== running the export (reads every table from RDS, uploads to S3)"
+echo "== running the $([ "${1:-}" = smoke ] && echo smoke test || echo export)"
 aws lambda invoke --function-name "$FUNCTION" --cli-binary-format raw-in-base64-out \
-  --payload '{"releaseAction":"export"}' /tmp/export.json --query StatusCode --output text
+  --payload "$ACTION" "$OUT" --query StatusCode --output text
 
-echo "== export result — copy everything below into the chat"
-cat /tmp/export.json
+echo "== result — copy everything below into the chat"
+cat "$OUT"
