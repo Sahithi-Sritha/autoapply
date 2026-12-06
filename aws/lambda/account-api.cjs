@@ -89,7 +89,7 @@ function createAccountApi({ getDescription, env = process.env }) {
       if (stored && !stored.stale) return stored;
     }
     const resume = await store.body(account.id, resumeId); // also proves the resume is theirs
-    if (!jev.apiKeyFor(env)) throw httpError(503, "Resume matching is not configured on this server.");
+    if (!jev.apiKeyFor(env)) throw httpError(503, `Resume matching is not configured on this server: AI_PROVIDER is "${jev.PROVIDER}", which needs the ${jev.apiKeyName()} environment variable.`);
     if (toPlainText(job.html).length < 80) throw httpError(422, "This job has no description to compare against.");
 
     // A ceiling on paid calls per clock hour, so a stuck loop or a busy afternoon cannot

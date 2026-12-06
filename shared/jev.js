@@ -67,6 +67,11 @@ function apiKeyFor(env = process.env) {
   return PROVIDER === "gemini" ? env.GEMINI_API_KEY : env.TYPESAFE_API_KEY;
 }
 
+/** The exact variable the current provider expects, for error messages. */
+function apiKeyName() {
+  return PROVIDER === "gemini" ? "GEMINI_API_KEY" : "TYPESAFE_API_KEY";
+}
+
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
 }
@@ -274,4 +279,4 @@ async function post(body, options = {}) {
   }
 }
 
-module.exports = { MODEL, RUBRIC_VERSION, PROVIDER, PROVIDER_TAG, STATUS, apiKeyFor, requestFor, parseAssessment, assess, post, resumeLines };
+module.exports = { MODEL, RUBRIC_VERSION, PROVIDER, PROVIDER_TAG, STATUS, apiKeyFor, apiKeyName, requestFor, parseAssessment, assess, post, resumeLines };
