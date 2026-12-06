@@ -57,6 +57,7 @@ export const json = (method, body) => ({ method, headers: { "content-type": "app
 // verification is unchanged.
 let sb = null; // the supabase client, created once the server's config arrives
 let exchanged = new Set(); // access tokens already posted to the server
+let signingIn = false; // one exchange in flight at a time; the guard exchangeSession checks
 
 function client() {
   return sb;
