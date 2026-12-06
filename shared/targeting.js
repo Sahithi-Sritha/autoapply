@@ -155,6 +155,21 @@ function filterPosting(posting, targeting) {
   return { pass: true, reason: "" };
 }
 
-const api = { DEFAULT_TARGETING, normalizeTargeting, filterPosting, parseExperienceYears, seniorityOf, JOB_ID_SHAPE };
+/** The seniority values a role rule may carry, for the Targeting page dropdown. */
+const SENIORITY_OPTIONS = ["any", "intern", "new-grad", "junior", "mid", "senior", "staff", "principal", "lead", "manager", "director"];
+
+/** Sensible starter rules, offered by the Targeting page on first load. */
+const SEED_RULES = [
+  ...["engineer", "developer", "SDE", "intern", "new grad", "junior", "associate"].map((pattern) => ({
+    id: "seed-include-" + pattern.toLowerCase().replace(/\s+/g, "-"),
+    pattern, type: "include", enabled: true,
+  })),
+  ...["senior", "staff", "principal", "lead", "manager", "director", "head of", "VP", "architect", "III", "Sr."].map((pattern) => ({
+    id: "seed-exclude-" + pattern.toLowerCase().replace(/\s+/g, "-"),
+    pattern, type: "exclude", enabled: true,
+  })),
+];
+
+const api = { DEFAULT_TARGETING, normalizeTargeting, patternMatches, filterPosting, parseExperienceYears, seniorityOf, SENIORITY_OPTIONS, SEED_RULES, JOB_ID_SHAPE };
 if (typeof module === "object" && module.exports) module.exports = api;
 if (typeof self === "object") self.Targeting = api;

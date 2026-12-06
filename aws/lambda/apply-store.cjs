@@ -404,6 +404,27 @@ function createStore(pool) {
       return rows.map((r) => ({ id: r.id, accountId: r.account_id, url: r.url, company: r.company, role: r.role, note: r.note }));
     },
 
+    /** One row per distinct dropped posting; repeats are free. */
+    async addTargetingDrop(accountId, jobId, reason) {
+      const a = checkAccount(accountId);
+      const id = String(jobId || "").slice(0, 200);
+      if (!id) return { ok: false };
+      await q(
+        "INSERT INTO targeting_drops (account_id, job_id, reason, at) VALUES ($1,$2,$3,$4)\n         ON CONFLICT (account_id, job_id) DO UPDATE SET reason = EXCLUDED.reason, at = EXCLUDED.at",
+        [a, id, String(reason || "unknown").slice(0, 60), Date.now()],
+      );
+      return { ok: true };
+    },
+
+    /** What the rules saved this week: drops, scoring calls avoided, threshold. */
+    async getTargetingStats(accountId) {
+      const a = checkAccount(accountId);
+      const since = Date.now() - 7 * 86400 * 1000;
+      const { rows } = await q("SELECT count(*)::int AS n FROM targeting_drops WHERE account_id = $1 AND at >= $2", [a, since]);
+      const t = await this.getTargeting(a);
+      return { filtered7d: rows[0]?.n || 0, callsAvoided: rows[0]?.n || 0, threshold: t.matchThreshold };
+    },
+
     async updateLink(accountId, id, patch) {
       const a = checkAccount(accountId);
       const status = ["queued", "applying", "applied", "needs-answer", "failed"].includes(patch?.status) ? patch.status : null;

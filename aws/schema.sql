@@ -385,6 +385,16 @@ CREATE TABLE IF NOT EXISTS targeting (
 
 -- Links the owner pasted by hand: the runner applies to these directly each cycle,
 -- skipping the pre-score filter but still tailoring and using the saved answers.
+-- One row per distinct posting the pre-score filter dropped, so the Targeting
+-- page can show "filtered before scoring (7d)" without reading runner logs.
+CREATE TABLE IF NOT EXISTS targeting_drops (
+  account_id TEXT NOT NULL,
+  job_id     TEXT NOT NULL,
+  reason     TEXT NOT NULL,
+  at         BIGINT NOT NULL,
+  PRIMARY KEY (account_id, job_id)
+);
+
 CREATE TABLE IF NOT EXISTS manual_links (
   account_id            TEXT NOT NULL,
   id                    TEXT NOT NULL,

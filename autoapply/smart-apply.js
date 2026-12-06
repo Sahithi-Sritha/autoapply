@@ -241,7 +241,17 @@ async function main() {
         if (!gate.pass) {
           dropped++;
           console.log(`[filtered] ${gate.reason} — ${job.id || job.url}`);
-          if (job.id) seen.add(job.id);
+          if (job.id) {
+            seen.add(job.id);
+            // Ledger for the Targeting page's stat strip; no bell — this is routine.
+            await recordFn({
+              recordApplication: false,
+              url: job.url,
+              jobId: job.id,
+              status: "filtered",
+              detail: gate.reason,
+            }).catch(() => {});
+          }
           continue;
         }
       }

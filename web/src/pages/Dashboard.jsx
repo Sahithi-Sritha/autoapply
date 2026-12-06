@@ -67,7 +67,8 @@ function Description({ jobId }) {
 }
 
 /** One application, in full: the timeline, the description, everything recorded. */
-function ApplicationDetail({ item, onClose }) {
+/** Exported for the Targeting page's Links tab: the Pipeline detail dialog. */
+export function ApplicationDetail({ item, onClose }) {
   if (!item) return null;
   const info = statusInfo(item.status);
   return (
@@ -151,7 +152,8 @@ function ApplicationDetail({ item, onClose }) {
 
 /** The answer box for one waiting application: typed here, saved to the database,
  *  merged into the bot's knowledge at the start of its next 15-minute run. */
-function AnswerForm({ item, disabled, onSaved }) {
+/** Exported for the Targeting page's Links tab: the same save path as Home Feed. */
+export function AnswerForm({ item, disabled, onSaved }) {
   const [drafts, setDrafts] = useState({});
   const [saving, setSaving] = useState(false);
   const questions = (item.questions || []).filter(Boolean);

@@ -209,6 +209,11 @@ function createAccountApi({ getDescription, env = process.env, dispatchWorkflow 
         });
         application = savedApp.record;
       }
+      // Pre-score drops: ledger only — no application row, no bell, no push.
+      if (b?.status === "filtered" && b?.jobId) {
+        await applyStore().addTargetingDrop(targetAccount, b.jobId, b.detail || "unknown").catch(() => {});
+        return [200, { ok: true, dropped: true }];
+      }
       let notification = null;
       // The scheduled runner records under the synthetic 'owner' account; the ping
       // goes to the real humans behind owner accounts instead, dashboard bell and
@@ -277,16 +282,25 @@ function createAccountApi({ getDescription, env = process.env, dispatchWorkflow 
       return [200, { targeting: saved }];
     }
 
+    if (route === "/api/targeting/stats" && m === "GET") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
+      const ownerId = (sessionAccount && sessionAccount.isAdmin) ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0];
+      if (!ownerId) return [200, { stats: { filtered7d: 0, callsAvoided: 0, threshold: 80 } }];
+      return [200, { stats: await applyStore().getTargetingStats(ownerId) }];
+    }
+
     // ---- manual links: URLs the owner pasted; the runner applies to them directly ----
     if (route === "/api/links/queued" && m === "GET") {
       if (!isAdmin) throw httpError(401, "Admin key required.");
       return [200, { links: await applyStore().listQueuedLinks() }];
     }
-    if (route === "/api/links/apply-now" && m === "POST") {
+    const applyNowMatch = m === "POST" && /^\/api\/links\/([^/]+)\/apply-now$/.exec(route);
+    if (applyNowMatch || (route === "/api/links/apply-now" && m === "POST")) {
       const sessionAccount = await accountStore().fromSession(sessionToken(req));
       if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
-      const b = await readBody(req);
-      const linkId = String(b?.id || query.get("id") || "");
+      const b = applyNowMatch ? {} : await readBody(req);
+      const linkId = String((applyNowMatch && decodeURIComponent(applyNowMatch[1])) || b?.id || query.get("id") || "");
       const links = await applyStore().listLinks(sessionAccount ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0]);
       const link = links.find((l) => l.id === linkId);
       if (!link) throw httpError(404, "No such link.");
