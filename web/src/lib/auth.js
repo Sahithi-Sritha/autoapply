@@ -91,6 +91,18 @@ export async function signInWithEmail(email) {
   set({ error: "" });
 }
 
+/** Continue with Google through Supabase: no email, no rate limit. The browser
+ *  navigates to Google and comes straight back with the session. */
+export async function signInWithGoogle() {
+  const s = client();
+  if (!s) throw new Error("Sign-in is not available right now.");
+  const { error } = await s.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: window.location.origin + window.location.pathname },
+  });
+  if (error) set({ error: error.message || "Google sign-in could not start." });
+}
+
 /** Post the Supabase session's access token once; the server answers with the account cookie. */
 async function exchangeSession(session) {
   const token = session.access_token;

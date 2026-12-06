@@ -235,13 +235,7 @@ async function handleOpsRoute(method, rawPath, headers, rawBody, env = process.e
     lastApplyAt = Date.now();
     return [202, { ok: true, queued: true }, cors];
   }
-  if (rawPath === '/api/apply/answers') {
-    if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'POST', ...cors }];
-    return [501, {
-      error: 'Answers are saved on the machine that runs the bot: run the dev server locally and answer there, which appends to autoapply/qa.yaml in your checkout.',
-      local_only: true,
-    }, cors];
-  }
+  if (rawPath === '/api/apply/answers') return null; // handled by the account API, which owns the stores
   return null;
 }
 

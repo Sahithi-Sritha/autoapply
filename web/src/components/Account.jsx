@@ -16,7 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { closeResumeSignIn, openSignIn, signInWithEmail, signOut, useAuth } from "../lib/auth.js";
+import { closeResumeSignIn, openSignIn, signInWithEmail, signInWithGoogle, signOut, useAuth } from "../lib/auth.js";
 import { Tip } from "./HeaderExtras.jsx";
 import { ApplySettingsDialog } from "./ApplySettings.jsx";
 
@@ -69,23 +69,40 @@ export function EmailSignIn({ className = "", compact = false, quiet = false, fa
   }
 
   return (
-    <form className={cn(className, "flex gap-2", compact ? "items-center" : "flex-col sm:flex-row")} onSubmit={send}>
-      <Input
-        type="email"
-        name="email"
-        className="flex-1"
-        placeholder="you@example.com"
-        autoComplete="email"
-        required
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        aria-label="Email address"
-      />
-      <Button type="submit" size={compact ? "sm" : "default"} className="gap-1.5 whitespace-nowrap" disabled={busy || !EMAIL_RE.test(email.trim())}>
-        <MailIcon aria-hidden="true" className="size-4" />
-        {busy ? "Sending…" : "Send sign-in link"}
+    <form className={cn(className, "flex flex-col gap-3")} onSubmit={send}>
+      <div className={cn("flex gap-2", compact ? "items-center" : "flex-col sm:flex-row")}>
+        <Input
+          type="email"
+          name="email"
+          className="flex-1"
+          placeholder="you@example.com"
+          autoComplete="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          aria-label="Email address"
+        />
+        <Button type="submit" size={compact ? "sm" : "default"} className="gap-1.5 whitespace-nowrap" disabled={busy || !EMAIL_RE.test(email.trim())}>
+          <MailIcon aria-hidden="true" className="size-4" />
+          {busy ? "Sending…" : "Send sign-in link"}
+        </Button>
+      </div>
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <span className="h-px flex-1 bg-border" aria-hidden="true" />
+        or
+        <span className="h-px flex-1 bg-border" aria-hidden="true" />
+      </div>
+      <Button type="button" variant="outline" className="justify-center gap-2"
+        onClick={() => { setBusy(true); signInWithGoogle().finally(() => setBusy(false)); }}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4">
+          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1Z" />
+          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23Z" />
+          <path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9l3.66-2.84Z" />
+          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.05l3.66 2.84c.87-2.6 3.3-4.51 6.16-4.51Z" />
+        </svg>
+        Continue with Google
       </Button>
-      {failed ? <p className={cn(off, compact ? "hidden" : "")} role="alert">{failed}</p> : null}
+      {failed ? <p className={off} role="alert">{failed}</p> : null}
     </form>
   );
 }

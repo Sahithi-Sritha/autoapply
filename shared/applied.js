@@ -128,6 +128,7 @@
     return {
       id: keyFor(url),
       url,
+      jobId: /^[a-z0-9][a-z0-9-]{0,63}_(ashby|greenhouse|lever|vc)_[a-z0-9-]{1,64}$/.test(input?.id || "") ? input.id : null,
       title: text(input?.title, 300),
       company: text(input?.company, 200),
       ats: text(input?.ats, 40).toLowerCase() || atsFor(url),

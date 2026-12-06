@@ -192,6 +192,7 @@ function createAccountApi({ getDescription, env = process.env }) {
       if (b?.url && b?.recordApplication !== false) {
         const savedApp = await applyStore().upsertApplication(targetAccount, {
           url: b.url,
+          jobId: b.jobId || b.id,
           title: b.title,
           company: b.company,
           ats: b.ats,
@@ -207,21 +208,42 @@ function createAccountApi({ getDescription, env = process.env }) {
         application = savedApp.record;
       }
       let notification = null;
-      if (b?.notification && targetAccount !== "owner") {
-        notification = await applyStore().notify(targetAccount, {
-          kind: b.notification.kind || "info",
-          jobId: b.notification.jobId || b.jobId || null,
-          jobUrl: b.notification.jobUrl || b.url || null,
-          title: b.notification.title,
-          body: b.notification.body,
-        });
-        await dispatchWebPush(targetAccount, {
-          title: b.notification.title,
-          body: b.notification.body,
-          url: "applied.html",
-        });
+      // The scheduled runner records under the synthetic 'owner' account; the ping
+      // goes to the real humans behind owner accounts instead, dashboard bell and
+      // web push both, so a question never sits unanswered because nobody saw it.
+      const pingTargets = targetAccount === "owner" ? await applyStore().listOwnerAccountIds() : [targetAccount];
+      if (b?.notification && pingTargets.length) {
+        for (const pingAccount of pingTargets) {
+          notification = await applyStore().notify(pingAccount, {
+            kind: b.notification.kind || "info",
+            jobId: b.notification.jobId || b.jobId || null,
+            jobUrl: b.notification.jobUrl || b.url || null,
+            title: b.notification.title,
+            body: b.notification.body,
+          }).catch(() => null);
+          await dispatchWebPush(pingAccount, {
+            title: b.notification.title,
+            body: b.notification.body,
+            url: "applied.html",
+          }).catch(() => {});
+        }
       }
       return [200, { ok: true, accountId: targetAccount, application, notification }];
+    }
+
+    // The dashboard's answer box: questions a form asked, answered by the owner in the
+    // browser and stored in the database, so the next scheduled run uses them without
+    // a repo commit. The scheduled runner also pulls this list with the admin key.
+    if (route === "/api/apply/answers") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.is_admin)) {
+        throw httpError(401, "Sign in with the owner account to manage answers.");
+      }
+      if (m === "GET") return [200, { answers: await applyStore().listAnswers() }];
+      if (m !== "POST") return [405, { error: "Use GET or POST." }, { allow: "GET, POST" }];
+      const b = await readBody(req);
+      const saved = await applyStore().putAnswers(b?.answers);
+      return [200, { ok: true, saved: saved.saved }];
     }
 
     // Applications tracker: works both with a signed-in Google account and with admin key.

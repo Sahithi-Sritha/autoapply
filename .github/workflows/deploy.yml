@@ -12,9 +12,11 @@ on:
     #   00:00 UTC ->  5pm PDT (summer) /  4pm PST (winter)
     # Nudge to "0 19,1 * * *" if you would rather the winter times be the exact ones.
     #
-    # Shared runners also delay scheduled jobs by 5-20 minutes, so treat these as
-    # approximate either way.
-    - cron: "0 18,0 * * *"
+    # Every 15 minutes at the owner's request: applications go out as soon as a fresh
+    # posting appears. Each run refreshes the saved company boards; discovery stays on
+    # its own weekly lane, so the frequent runs are cheap. Public repo, so Actions
+    # minutes are free; if a board ever rate-limits the crawl, widen this first.
+    - cron: "*/15 * * * *"
   push:
     branches: [main]
   workflow_dispatch: # lets you force a scrape from the Actions tab

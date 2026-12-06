@@ -343,6 +343,7 @@ CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications (account_i
 CREATE TABLE IF NOT EXISTS applications (
   account_id        TEXT NOT NULL,
   id                TEXT NOT NULL,
+  job_id            TEXT,                   -- the site's job id, when the apply came from a posting on the site
   url               TEXT NOT NULL,
   title             TEXT,
   company           TEXT,
@@ -361,6 +362,16 @@ CREATE TABLE IF NOT EXISTS applications (
   PRIMARY KEY (account_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_applications_updated ON applications (account_id, updated_at DESC);
+
+-- Answers the owner typed in the dashboard for questions a form asked. The bot's
+-- scheduled run merges these into its qa knowledge before it fills anything, so an
+-- answer given in the browser is used by the next run without a repo commit.
+CREATE TABLE IF NOT EXISTS apply_answers (
+  question   TEXT PRIMARY KEY,
+  answer     TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
 
 -- Web Push subscriptions for PWA mobile/desktop notifications.
 CREATE TABLE IF NOT EXISTS push_subscriptions (

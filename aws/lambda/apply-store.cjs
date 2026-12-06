@@ -247,6 +247,7 @@ function createStore(pool) {
       const mapped = rows.map((r) => ({
         id: r.id,
         url: r.url,
+        jobId: r.job_id || null,
         title: r.title || "",
         company: r.company || "",
         ats: r.ats || null,
@@ -280,19 +281,20 @@ function createStore(pool) {
       const rec = res.record;
       await q(
         `INSERT INTO applications (
-           account_id, id, url, title, company, ats, status, rejected_at_stage,
+           account_id, id, job_id, url, title, company, ats, status, rejected_at_stage,
            match_score, tailored_keywords, note, resume, filled, questions,
            applied_at, updated_at, history
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
          ON CONFLICT (account_id, id) DO UPDATE SET
-           url=EXCLUDED.url, title=EXCLUDED.title, company=EXCLUDED.company, ats=EXCLUDED.ats,
+           url=EXCLUDED.url, job_id=COALESCE(EXCLUDED.job_id, applications.job_id),
+           title=EXCLUDED.title, company=EXCLUDED.company, ats=EXCLUDED.ats,
            status=EXCLUDED.status, rejected_at_stage=EXCLUDED.rejected_at_stage,
            match_score=EXCLUDED.match_score, tailored_keywords=EXCLUDED.tailored_keywords,
            note=EXCLUDED.note, resume=EXCLUDED.resume, filled=EXCLUDED.filled,
            questions=EXCLUDED.questions, applied_at=EXCLUDED.applied_at,
            updated_at=EXCLUDED.updated_at, history=EXCLUDED.history`,
         [
-          a, rec.id, rec.url, rec.title || null, rec.company || null, rec.ats || null,
+          a, rec.id, rec.jobId || null, rec.url, rec.title || null, rec.company || null, rec.ats || null,
           rec.status, rec.rejectedAtStage || null, rec.matchScore, JSON.stringify(rec.tailoredKeywords || []),
           rec.note || null, rec.resume || null, JSON.stringify(rec.filled || []),
           JSON.stringify(rec.questions || []),
@@ -303,6 +305,41 @@ function createStore(pool) {
       );
       const nextList = await this.listApplications(a);
       return { record: rec, list: nextList, summary: appliedJobs.summary(nextList) };
+    },
+
+    // ---- dashboard answers -------------------------------------------------
+    // What the owner typed in the dashboard for questions a form asked. The table is
+    // global on purpose: the bot runs under one identity, and the scheduled workflow
+    // merges these into its qa knowledge at the start of every run.
+    async putAnswers(list) {
+      const entries = (Array.isArray(list) ? list : [])
+        .map((a) => ({ question: String(a?.question || "").trim(), answer: String(a?.answer || "").trim() }))
+        .filter((a) => a.question && a.answer)
+        .slice(0, 50);
+      if (!entries.length) throw fail(400, "An answer needs its question.");
+      let saved = 0;
+      for (const { question, answer } of entries) {
+        const existing = await q("SELECT answer FROM apply_answers WHERE question = $1", [question]);
+        if (existing.rows.length && existing.rows[0].answer === answer) continue;
+        await q(
+          `INSERT INTO apply_answers (question, answer, created_at, updated_at) VALUES ($1,$2,$3,$3)
+           ON CONFLICT (question) DO UPDATE SET answer = EXCLUDED.answer, updated_at = EXCLUDED.updated_at`,
+          [question, answer, Date.now()],
+        );
+        saved++;
+      }
+      return { saved };
+    },
+
+    async listAnswers() {
+      const { rows } = await q("SELECT question, answer FROM apply_answers ORDER BY updated_at DESC LIMIT 500");
+      return rows.map((r) => ({ question: r.question, answer: r.answer }));
+    },
+
+    /** Accounts allowed to act for the owner without the admin key. */
+    async listOwnerAccountIds() {
+      const { rows } = await q("SELECT id FROM accounts WHERE is_admin");
+      return rows.map((r) => r.id);
     },
 
     // ---- web push subscriptions -------------------------------------------
