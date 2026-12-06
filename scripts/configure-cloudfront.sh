@@ -31,29 +31,53 @@ have python3 || die "python3 is not on PATH"
 umask 077
 cfg_json=$(mktemp)
 out_json=$(mktemp)
-trap 'rm -f "$cfg_json" "$out_json"' EXIT
+pol_json=$(mktemp)
+orp_json=$(mktemp)
+trap 'rm -f "$cfg_json" "$out_json" "$pol_json" "$orp_json"' EXIT
 
 LAMBDA_URL=$(aws lambda get-function-url-config --region "$REGION" --function-name "$FUNCTION" --query 'FunctionUrl' --output text 2>/dev/null || true)
 [ -n "$LAMBDA_URL" ] || die "could not read FunctionUrl for ${FUNCTION} in ${REGION}"
 LAMBDA_HOST=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname)' "$LAMBDA_URL")
 
-CACHE_DISABLED_ID=$(cf list-cache-policies --type managed \
-  --query "CachePolicyList.Items[?CachePolicy.Name=='Managed-CachingDisabled'].CachePolicy.Id | [0]" --output text 2>&1) \
-  || die "list-cache-policies failed: $CACHE_DISABLED_ID"
-ALL_VIEWER_EXCEPT_HOST_ID=$(cf list-origin-request-policies --type managed \
-  --query "OriginRequestPolicyList.Items[?OriginRequestPolicy.Name=='Managed-AllViewerExceptHostHeader'].OriginRequestPolicy.Id | [0]" --output text 2>&1) \
-  || die "list-origin-request-policies failed: $ALL_VIEWER_EXCEPT_HOST_ID"
+# Look the managed policies up by name from the full list: some CLI builds answer
+# `--type managed` with an empty Items list, so do not depend on the filter.
+find_policy_id() {  # <json-file> <name-list-file> <policy-name>
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception as exc:
+    print(f"__ERROR__ unparsable policy list: {exc}"); raise SystemExit
+for key in ("CachePolicyList", "OriginRequestPolicyList"):
+    items = (d.get(key) or {}).get("Items") or []
+    ids = [i["CachePolicy" if key == "CachePolicyList" else "OriginRequestPolicy"]["Id"]
+           for i in items if i.get("CachePolicy", i.get("OriginRequestPolicy", {})).get("Name") == sys.argv[3]]
+    if ids:
+        print(ids[0]); raise SystemExit
+print("__NONE__")
+PY
+}
 
-[ -n "$CACHE_DISABLED_ID" ] && [ "$CACHE_DISABLED_ID" != "None" ] || {
+cf list-cache-policies --output json > "$pol_json" 2>"$pol_json.err" \
+  || die "list-cache-policies failed: $(cat "$pol_json.err")"
+CACHE_DISABLED_ID=$(find_policy_id "$pol_json" /dev/null Managed-CachingDisabled)
+[ "$CACHE_DISABLED_ID" = "__ERROR__"* ] 2>/dev/null && die "$CACHE_DISABLED_ID"
+
+if [ "$CACHE_DISABLED_ID" = "__NONE__" ]; then
+  echo "Signed-in identity: $(aws sts get-caller-identity --query '[Account, Arn]' --output text 2>/dev/null || echo unknown)" >&2
   echo "Cache policies visible to this account:" >&2
-  cf list-cache-policies --type managed --query "CachePolicyList.Items[].CachePolicy.Name" --output text >&2 || true
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(sorted(i["CachePolicy"]["Name"] for i in (d.get("CachePolicyList") or {}).get("Items") or [])) or "  (none returned)")' "$pol_json" >&2
   die "could not find Managed-CachingDisabled cache policy"
-}
-[ -n "$ALL_VIEWER_EXCEPT_HOST_ID" ] && [ "$ALL_VIEWER_EXCEPT_HOST_ID" != "None" ] || {
+fi
+
+cf list-origin-request-policies --output json > "$orp_json" 2>"$orp_json.err" \
+  || die "list-origin-request-policies failed: $(cat "$orp_json.err")"
+ALL_VIEWER_EXCEPT_HOST_ID=$(find_policy_id "$orp_json" /dev/null Managed-AllViewerExceptHostHeader)
+if [ "$ALL_VIEWER_EXCEPT_HOST_ID" = "__NONE__" ]; then
   echo "Origin request policies visible to this account:" >&2
-  cf list-origin-request-policies --type managed --query "OriginRequestPolicyList.Items[].OriginRequestPolicy.Name" --output text >&2 || true
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(sorted(i["OriginRequestPolicy"]["Name"] for i in (d.get("OriginRequestPolicyList") or {}).get("Items") or [])) or "  (none returned)")' "$orp_json" >&2
   die "could not find Managed-AllViewerExceptHostHeader origin request policy"
-}
+fi
 
 cf get-distribution-config --id "$DIST_ID" --output json > "$cfg_json" \
   || die "could not read distribution $DIST_ID (check the id / your permissions)"
