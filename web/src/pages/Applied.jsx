@@ -1,7 +1,8 @@
-// applied.html: Visualized application pipeline & tracker.
-// Shows an interactive stage graph (Needs review, Applied, Online assessment, Screening,
-// Interviewing, Offer, Rejected + rejection-level breakdown) where clicking any bar or
-// rejection level filters the list to the jobs that need focus.
+// applied.html, served at /pipeline: the outcome tracker — the merged Dashboard +
+// Applied view. A weekly sparkline and stat chips up top, the stage funnel (click a
+// bar to filter), a filters bar (stage, source, search, sort), and the plain list
+// where stage changes persist immediately. The needs-your-answer queue lives on
+// Home Feed; the runner feed on Audit; nothing of the job board is embedded here.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -9,6 +10,7 @@ import {
   CircleAlertIcon,
   Code2Icon,
   FileCheck2Icon,
+  LinkIcon,
   LogInIcon,
   PlusIcon,
   SparklesIcon,
@@ -31,6 +33,7 @@ import { CONTAINER } from "../lib/layout.js";
 import { relativeDate } from "../lib/jobs.js";
 import { openSignIn, useAuth } from "../lib/auth.js";
 import "../../../shared/applied.js";
+import { ApplicationDetail } from "./Dashboard.jsx";
 
 const { STATUSES, STEPS, statusInfo, cleanUrl, keyFor } = self.AppliedJobs;
 const STATUS_OPTIONS = STATUSES.map((s) => ({ value: s.id, label: s.label }));
@@ -81,6 +84,55 @@ const NEXT_ACTIONS = {
     { status: "rejected", label: "Rejected at Interview" },
   ],
 };
+
+/** Applications per week, last twelve, as a small inline sparkline for the header. */
+function Sparkline({ applications }) {
+  const weeks = useMemo(() => {
+    const buckets = Array.from({ length: 12 }, () => 0);
+    const now = Date.now();
+    for (const a of applications) {
+      if (!a.appliedAt) continue;
+      const w = Math.floor((now - Date.parse(a.appliedAt)) / (7 * 86400000));
+      if (w >= 0 && w < 12) buckets[11 - w]++;
+    }
+    return buckets;
+  }, [applications]);
+  const max = Math.max(1, ...weeks);
+  return (
+    <div className="flex h-10 items-end gap-0.5" role="img" aria-label={`Applications per week, last 12 weeks: ${weeks.join(", ")}`}>
+      {weeks.map((n, i) => (
+        <span
+          key={i}
+          className={cn("block w-1.5 rounded-sm sm:w-2", n ? "bg-foreground/70" : "bg-border")}
+          style={{ height: `${Math.max(8, (n / max) * 100)}%` }}
+          title={`-${11 - i}w: ${n}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Three inline stat chips: the whole funnel in one glance. */
+function StatChips({ summary }) {
+  const total = summary?.total ?? 0;
+  const active = total - (summary?.offer || 0) - (summary?.rejected || 0) - (summary?.withdrawn || 0);
+  const offers = summary?.offer || 0;
+  const chips = [
+    { label: "Total", value: total, cls: "" },
+    { label: "Active", value: active, cls: active ? "text-success" : "" },
+    { label: "Offers", value: offers, cls: offers ? "text-success font-semibold" : "" },
+  ];
+  return (
+    <div className="flex items-center gap-1.5" role="group" aria-label="Pipeline totals">
+      {chips.map((c) => (
+        <Badge key={c.label} variant="outline" className="gap-1 tabular">
+          <span className={cn("text-sm", c.cls)}>{c.value}</span>
+          <span className="text-[11px] font-normal text-muted-foreground">{c.label}</span>
+        </Badge>
+      ))}
+    </div>
+  );
+}
 
 export function PipelineChart({ summary, filter, onFilter }) {
   if (!summary || summary.total === 0) return null;
@@ -170,7 +222,7 @@ export function PipelineChart({ summary, filter, onFilter }) {
 }
 
 /** Every posting as a row: what it is, how far it got, match & keywords, and quick actions. */
-function ApplicationRow({ item, disabled, onStatus }) {
+function ApplicationRow({ item, disabled, onStatus, onDetail }) {
   const info = statusInfo(item.status);
   const sent = !!item.appliedAt;
   const host = (() => {
@@ -189,6 +241,11 @@ function ApplicationRow({ item, disabled, onStatus }) {
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
           <Badge variant="outline" className={TONE[info.tone]}>{info.label}</Badge>
+          {item.source === "manual-link" ? (
+            <Badge variant="secondary" className="gap-1 text-xs font-normal"><LinkIcon className="size-3" aria-hidden="true" />link</Badge>
+          ) : (
+            <Badge variant="secondary" className="text-xs font-normal text-muted-foreground">auto</Badge>
+          )}
           {item.status === "rejected" && item.rejectedAtStage ? (
             <Badge variant="secondary" className="text-xs font-normal">
               {REJECT_LEVEL_LABELS[item.rejectedAtStage] || `At ${item.rejectedAtStage}`}
@@ -290,8 +347,13 @@ function ApplicationRow({ item, disabled, onStatus }) {
       </div>
 
       <div className="flex items-center justify-between gap-3 md:flex-col md:items-end">
-        <SelectMenu id={`status-${item.id}`} label={`Status for ${item.title || host}`} options={STATUS_OPTIONS}
-          value={item.status} onChange={(v) => onStatus(item, v)} disabled={disabled} />
+        <div className="flex items-center gap-1.5">
+          <Button type="button" variant="outline" size="xs" className="h-7 text-xs" onClick={() => onDetail(item)}>
+            Details
+          </Button>
+          <SelectMenu id={`status-${item.id}`} label={`Status for ${item.title || host}`} options={STATUS_OPTIONS}
+            value={item.status} onChange={(v) => onStatus(item, v)} disabled={disabled} />
+        </div>
         <span className="text-xs whitespace-nowrap text-muted-foreground" title={new Date(item.updatedAt).toLocaleString()}>
           updated {relativeDate(item.updatedAt) || "just now"}
         </span>
@@ -305,6 +367,10 @@ export default function Applied() {
   const [state, setState] = useState({ status: "loading", applications: [], summary: null, error: null, signedOut: false });
   const [busy, setBusy] = useState(null);
   const [filter, setFilter] = useState({ kind: "focus" }); // focus | oa_interview | all | stage | rejectedAt
+  const [sourceFilter, setSourceFilter] = useState("all"); // all | scraped | manual-link
+  const [search, setSearch] = useState("");
+  const [sortMode, setSortMode] = useState("recent"); // recent | match
+  const [detail, setDetail] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [draft, setDraft] = useState({ url: "", title: "", company: "", status: "submitted" });
 
@@ -393,13 +459,22 @@ export default function Applied() {
 
   const s = state.summary;
   const rows = useMemo(() => {
-    const all = state.applications;
-    if (filter.kind === "focus") return all.filter((a) => ["needs_review", "oa", "screening", "interview"].includes(a.status));
-    if (filter.kind === "oa_interview") return all.filter((a) => ["oa", "screening", "interview"].includes(a.status));
-    if (filter.kind === "stage") return all.filter((a) => a.status === filter.value);
-    if (filter.kind === "rejectedAt") return all.filter((a) => a.status === "rejected" && (a.rejectedAtStage || "submitted") === filter.value);
-    return all;
-  }, [state.applications, filter]);
+    let list = state.applications;
+    if (filter.kind === "focus") list = list.filter((a) => ["needs_review", "oa", "screening", "interview"].includes(a.status));
+    else if (filter.kind === "oa_interview") list = list.filter((a) => ["oa", "screening", "interview"].includes(a.status));
+    else if (filter.kind === "stage") list = list.filter((a) => a.status === filter.value);
+    else if (filter.kind === "rejectedAt") list = list.filter((a) => a.status === "rejected" && (a.rejectedAtStage || "submitted") === filter.value);
+    if (sourceFilter !== "all") list = list.filter((a) => (sourceFilter === "manual-link" ? a.source === "manual-link" : a.source !== "manual-link"));
+    const q = search.trim().toLowerCase();
+    if (q) list = list.filter((a) => `${a.company || ""} ${a.title || ""} ${a.url || ""}`.toLowerCase().includes(q));
+    if (sortMode === "match") {
+      list = [...list].sort((x, y) => (y.matchScore ?? -1) - (x.matchScore ?? -1));
+    } // "recent" keeps the API's updatedAt-descending order
+    return list;
+  }, [state.applications, filter, sourceFilter, search, sortMode]);
+
+  // The stage select and the funnel bar stay in lockstep: either one filters the list.
+  const stageValue = filter.kind === "stage" ? filter.value : "all";
 
   return (
     <>
@@ -408,10 +483,14 @@ export default function Applied() {
         <div className="mx-auto max-w-4xl pt-6 pb-4 sm:pt-10 md:pt-14">
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
-              <h1 id="content" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl">Application Pipeline</h1>
+              <h1 id="content" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl">Pipeline</h1>
               <p className="mt-2 text-base text-muted-foreground sm:text-lg">
-                Track every application, online assessment, interview, and rejection stage in one place.
+                Every application — auto-applied or via link — and how far each one has got.
               </p>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                {state.status === "ready" && state.applications.length > 0 && <Sparkline applications={state.applications} />}
+                {s ? <StatChips summary={s} /> : null}
+              </div>
             </div>
             {state.status === "ready" && (
               <Button type="button" variant="outline" size="sm" onClick={() => setAddOpen((v) => !v)} className="shrink-0">
@@ -476,6 +555,52 @@ export default function Applied() {
               <PipelineChart summary={s} filter={filter} onFilter={setFilter} />
 
               {s && s.total > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
+                  <SelectMenu
+                    id="filter-stage"
+                    label="Stage filter"
+                    options={[{ value: "all", label: "All stages" }, ...STATUS_OPTIONS]}
+                    value={stageValue}
+                    onChange={(v) => setFilter(v === "all" ? { kind: "all" } : { kind: "stage", value: v })}
+                  />
+                  <SelectMenu
+                    id="filter-source"
+                    label="Source filter"
+                    options={[
+                      { value: "all", label: "All sources" },
+                      { value: "scraped", label: "Auto (scraped)" },
+                      { value: "manual-link", label: "Manual link" },
+                    ]}
+                    value={sourceFilter}
+                    onChange={setSourceFilter}
+                  />
+                  <Input
+                    type="search"
+                    aria-label="Search by company or role"
+                    placeholder="Search company or role…"
+                    className="h-8 w-48 text-sm"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  <SelectMenu
+                    id="filter-sort"
+                    label="Sort"
+                    options={[
+                      { value: "recent", label: "Most recent" },
+                      { value: "match", label: "Match score" },
+                    ]}
+                    value={sortMode}
+                    onChange={setSortMode}
+                  />
+                  {(filter.kind === "stage" || filter.kind === "rejectedAt") && (
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setFilter({ kind: "all" })}>
+                      Clear graph filter ×
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {s && s.total > 0 && (
                 <div className="mt-5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Focus filters">
                   <Button type="button" size="sm" variant={filter.kind === "focus" ? "default" : "outline"}
                     onClick={() => setFilter({ kind: "focus" })} className="gap-1.5 tabular">
@@ -500,7 +625,7 @@ export default function Applied() {
               {rows.length ? (
                 <ul className="mt-4 border-t">
                   {rows.map((item) => (
-                    <ApplicationRow key={keyFor(item.url) + item.updatedAt} item={item} disabled={busy === item.id} onStatus={onStatus} />
+                    <ApplicationRow key={keyFor(item.url) + item.updatedAt} item={item} disabled={busy === item.id} onStatus={onStatus} onDetail={setDetail} />
                   ))}
                 </ul>
               ) : (
@@ -527,6 +652,7 @@ export default function Applied() {
           )}
         </div>
       </div>
+      <ApplicationDetail item={detail} onClose={() => setDetail(null)} />
       <SiteFooter />
       <ResumeSignInDialog />
     </>
