@@ -1,0 +1,20 @@
+# Keep-alive: a daily request that touches the database, so the free-tier
+# database never sits quiet long enough to be paused (Supabase pauses free
+# projects after a week of no activity), and so a dead site shows up here
+# instead of silently failing for visitors. The endpoint is public and read-only.
+name: keep-alive
+on:
+  schedule:
+    - cron: "37 9 * * *" # daily, off the busy minute marks
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the site's database-backed stats route
+        run: |
+          code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 120 https://find-jobs-w2do.onrender.com/api/stats)
+          echo "GET /api/stats -> $code"
+          head -c 300 /tmp/body; echo
+          test "$code" = "200"
