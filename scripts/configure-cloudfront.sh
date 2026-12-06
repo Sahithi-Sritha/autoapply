@@ -15,6 +15,10 @@ set -euo pipefail
 REGION=us-east-1
 FUNCTION=find-jobs-api
 DIST_ID="${CLOUDFRONT_DIST_ID:-E2UWC3H0KQG837}"
+
+# CloudFront is a global service: pin every cloudfront call to us-east-1 so a
+# non-default Cloud Shell region cannot return an empty managed-policy list.
+cf() { aws cloudfront --region "$REGION" "$@"; }
 CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
 
@@ -33,15 +37,26 @@ LAMBDA_URL=$(aws lambda get-function-url-config --region "$REGION" --function-na
 [ -n "$LAMBDA_URL" ] || die "could not read FunctionUrl for ${FUNCTION} in ${REGION}"
 LAMBDA_HOST=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname)' "$LAMBDA_URL")
 
-CACHE_DISABLED_ID=$(aws cloudfront list-cache-policies --type managed \
-  --query "CachePolicyList.Items[?CachePolicy.Name=='Managed-CachingDisabled'].CachePolicy.Id | [0]" --output text)
-ALL_VIEWER_EXCEPT_HOST_ID=$(aws cloudfront list-origin-request-policies --type managed \
-  --query "OriginRequestPolicyList.Items[?OriginRequestPolicy.Name=='Managed-AllViewerExceptHostHeader'].OriginRequestPolicy.Id | [0]" --output text)
+CACHE_DISABLED_ID=$(cf list-cache-policies --type managed \
+  --query "CachePolicyList.Items[?CachePolicy.Name=='Managed-CachingDisabled'].CachePolicy.Id | [0]" --output text 2>&1) \
+  || die "list-cache-policies failed: $CACHE_DISABLED_ID"
+ALL_VIEWER_EXCEPT_HOST_ID=$(cf list-origin-request-policies --type managed \
+  --query "OriginRequestPolicyList.Items[?OriginRequestPolicy.Name=='Managed-AllViewerExceptHostHeader'].OriginRequestPolicy.Id | [0]" --output text 2>&1) \
+  || die "list-origin-request-policies failed: $ALL_VIEWER_EXCEPT_HOST_ID"
 
-[ -n "$CACHE_DISABLED_ID" ] && [ "$CACHE_DISABLED_ID" != "None" ] || die "could not find Managed-CachingDisabled cache policy"
-[ -n "$ALL_VIEWER_EXCEPT_HOST_ID" ] && [ "$ALL_VIEWER_EXCEPT_HOST_ID" != "None" ] || die "could not find Managed-AllViewerExceptHostHeader origin request policy"
+[ -n "$CACHE_DISABLED_ID" ] && [ "$CACHE_DISABLED_ID" != "None" ] || {
+  echo "Cache policies visible to this account:" >&2
+  cf list-cache-policies --type managed --query "CachePolicyList.Items[].CachePolicy.Name" --output text >&2 || true
+  die "could not find Managed-CachingDisabled cache policy"
+}
+[ -n "$ALL_VIEWER_EXCEPT_HOST_ID" ] && [ "$ALL_VIEWER_EXCEPT_HOST_ID" != "None" ] || {
+  echo "Origin request policies visible to this account:" >&2
+  cf list-origin-request-policies --type managed --query "OriginRequestPolicyList.Items[].OriginRequestPolicy.Name" --output text >&2 || true
+  die "could not find Managed-AllViewerExceptHostHeader origin request policy"
+}
 
-aws cloudfront get-distribution-config --id "$DIST_ID" --output json > "$cfg_json"
+cf get-distribution-config --id "$DIST_ID" --output json > "$cfg_json" \
+  || die "could not read distribution $DIST_ID (check the id / your permissions)"
 
 PATTERNS=(
   "/api/auth/*"
@@ -151,5 +166,5 @@ json.dump(cfg, open(out_path, "w"))
 PY
 
 echo "Updating CloudFront distribution ${DIST_ID} to route dynamic /api/* paths to ${LAMBDA_HOST}..."
-aws cloudfront update-distribution --id "$DIST_ID" --if-match "$ETAG" --distribution-config "file://${out_json}" >/dev/null
+cf update-distribution --id "$DIST_ID" --if-match "$ETAG" --distribution-config "file://${out_json}" >/dev/null
 echo "Done. CloudFront is deploying the updated behaviors (takes 1-3 minutes)."
