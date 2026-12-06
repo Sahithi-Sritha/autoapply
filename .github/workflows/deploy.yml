@@ -156,6 +156,12 @@ jobs:
       # hand against RDS if the full catalogue is ever wanted in the database. Nothing
       # in the site or the API needs it.
 
+      # The pages and the static job data under api/ live here. Since the site
+      # moved to the Render Node service (aws/server.mjs, render.yaml), S3 is no
+      # longer the page host: the service proxies api/*.json from the CloudFront
+      # distribution in front of this bucket, so this sync + the invalidation
+      # below are what a scrape needs to reach visitors. Keeping the pages in the
+      # bucket also keeps a last-known-good copy for rollback.
       - name: Publish to S3
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}

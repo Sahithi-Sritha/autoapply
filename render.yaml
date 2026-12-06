@@ -1,0 +1,105 @@
+# Render blueprint for the whole site: pages, account API and analytics in one
+# Node service. Create it once from the Render dashboard (New → Blueprint) and
+# Render asks for every sync:false value; after that, deploys are git pushes.
+#
+#   Repository root is the deploy root. Build installs both package trees and
+#   builds the pages; start runs the server, which migrates the schema on boot.
+#
+# Secrets are never stored in this file — each sync:false key becomes a field
+# in the dashboard. Copy their values from the Lambda's environment variables
+# (Lambda console → find-jobs-api → Configuration → Environment variables):
+# this is the only time the AWS console is needed.
+services:
+  - type: web
+    name: find-jobs
+    runtime: node
+    plan: free
+    region: virginia
+    healthCheckPath: /healthz
+    buildCommand: npm ci --prefix aws/lambda && npm ci --prefix web && npm run build --prefix web
+    startCommand: node aws/server.mjs
+    envVars:
+      # Node 22 to match CI and the old Lambda runtime.
+      - key: NODE_VERSION
+        value: "22"
+      # Apply aws/schema.sql on boot so a fresh database needs no manual step.
+      - key: MIGRATE_ON_BOOT
+        value: "1"
+      # Where the scraper's static job data lives (dist/api/*.json on the S3
+      # bucket, via its CloudFront distribution). Copy the d….cloudfront.net
+      # domain of distribution E2UWC3H0KQG837.
+      - key: DATA_ORIGIN
+        sync: false
+      # Public base URL of the site — cookie scope and OAuth redirects.
+      - key: SITE_ORIGIN
+        sync: false
+      # Database (RDS, same values the Lambda uses; SSL is on by default).
+      - key: PGHOST
+        sync: false
+      - key: PGPORT
+        sync: false
+      - key: PGUSER
+        sync: false
+      - key: PGPASSWORD
+        sync: false
+      - key: PGDATABASE
+        sync: false
+      # Sign-in with Google.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      # Resume matching (Typesafe / Gemini).
+      - key: TYPESAFE_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: AI_PROVIDER
+        sync: false
+      - key: MATCH_HOURLY_BUDGET
+        sync: false
+      - key: MATCH_DAILY_LIMIT
+        sync: false
+      - key: MATCH_FEEDBACK_BONUS
+        sync: false
+      - key: MATCH_FEEDBACK_UNLOCKS
+        sync: false
+      # Original resume files land in this S3 bucket.
+      - key: RESUME_BUCKET
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: us-east-1
+      # Web push notifications.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      # Feedback email.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: FEEDBACK_TO
+        sync: false
+      - key: FEEDBACK_FROM
+        sync: false
+      # Admin + scraper/apply gates (the GitHub-Actions side of auto-apply).
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: SCRAPE_ADMIN_KEY
+        sync: false
+      - key: GH_REPO
+        sync: false
+      - key: GH_SCRAPE_TOKEN
+        sync: false
+      # Telegram bot webhook.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false

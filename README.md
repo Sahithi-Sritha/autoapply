@@ -173,6 +173,20 @@ node scripts/build.js                                # pages + data -> dist/
 and publishes `dist/` to Cloudflare Pages (which jobs.ypatodkar.com points at) and to
 S3 behind CloudFront (a copy, ready for a DNS move).
 
+### Serving from Render (the current production host)
+
+The site and the whole account API run as one Node service on Render
+(`aws/server.mjs`, defined in `render.yaml`): pages from `web/dist`, every
+dynamic `/api/*` route from the same handlers the Lambda used, and the static
+job data (`api/*.json`) proxied from the CloudFront distribution in front of
+the S3 bucket, cached in-process. Deploys of code are git pushes; a scrape
+needs no deploy, because the proxy reads whatever the workflow just published.
+
+The GitHub-Actions side points at it with `SITE_API_URL` (repo variable, used by
+`autoapply/smart-apply.js`) and the browser needs nothing: every fetch is
+relative, same-origin. To move production DNS, point `jobs.ypatodkar.com` at
+the Render service and add the domain in Render's dashboard.
+
 `scripts/build.js` writes the data the dev server answers dynamically as real files at
 the same paths, so the pages work the same in both places:
 

@@ -17,7 +17,7 @@ function onClick(e) {
   const id = a.getAttribute("data-job-id");
   if (!id) return;
   seenStore.mark(id);
-  if (!ENDPOINT || !navigator.sendBeacon) return;
+  if (!navigator.sendBeacon) return;
   try {
     // A plain string goes out as text/plain, a CORS-simple request: no preflight.
     navigator.sendBeacon(ENDPOINT + "/click", JSON.stringify({
