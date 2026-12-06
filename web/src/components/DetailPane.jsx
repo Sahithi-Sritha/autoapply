@@ -23,7 +23,7 @@
 // positioned), and scroll the pane itself, which is why it is a plain overflow box
 // rather than a ScrollArea.
 import { Suspense, createElement, forwardRef, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Banknote, Bookmark, Clock, MapPin, MousePointerClick, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Banknote, Bookmark, CircleAlert, Clock, Link2, MapPin, MousePointerClick, Sparkles } from "lucide-react";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,63 @@ import { ENDPOINT } from "../lib/api.js";
 import { toast } from "sonner";
 import { AcquiredNote } from "./JobRow.jsx";
 import AutoApplyReview from "./AutoApplyReview.jsx";
+import "../../../shared/targeting.js";
+
+const Targeting = self.Targeting;
+
+// The owner's standing rules, fetched once per session for the informational
+// "filtered by your rules" tag. Signed-out visitors and failures get null: the tag
+// simply does not render, and the board itself never changes because of it.
+let targetingPromise = null;
+function targetingRules() {
+  if (!targetingPromise) {
+    targetingPromise = fetch("api/targeting", { cache: "no-store" })
+      .then(async (r) => {
+        if (!r.ok) return null;
+        const body = await r.json().catch(() => null);
+        return body?.targeting || null;
+      })
+      .catch(() => null);
+  }
+  return targetingPromise;
+}
+
+function useTargetingRules() {
+  const [rules, setRules] = useState(null);
+  useEffect(() => { let on = true; targetingRules().then((t) => { if (on) setRules(t); }); return () => { on = false; }; }, []);
+  return rules;
+}
+
+/** Why the pre-score gate would drop this posting, from the same shared filter the
+ *  runner runs. Informational only — the board still shows the posting. */
+function gateReason(job, rules) {
+  if (!rules) return "";
+  try {
+    const gate = Targeting.filterPosting({
+      title: job.title,
+      location: job.city,
+      remote: job.remote,
+      visaSponsorship: job.sponsorship === "no" ? false : undefined,
+      salaryMax: job.salaryMax,
+      salaryMin: job.salaryMin,
+      description: job.description || "",
+    }, rules);
+    return gate.pass ? "" : gate.reason;
+  } catch {
+    return "";
+  }
+}
+
+const REASON_TEXT = {
+  "excluded-title": "the title matches one of your exclude rules",
+  "no-include-match": "the title matches none of your include rules",
+  "too-senior": "the posting asks for more years than your experience cap",
+  "location": "the location is outside your target locations",
+  "remote-only": "it is not remote and you asked for remote only",
+  "visa": "it states no visa sponsorship and you need one",
+  "company-stage": "the company stage is not one you picked",
+  "salary": "the salary is below your minimum",
+};
 // Loaded on its own (about 18 KB gzipped with the matching code), so the first page
 // load downloads less before the job list is fetched. JobsWorkspace warms it as soon as
 // the jobs land, so the card is normally there by the time a role is opened.
@@ -238,6 +295,71 @@ function AutoApplyButton({ job, compact = false }) {
   );
 }
 
+/** The muted "filtered by your rules" tag: informational only, shown when the owner's
+ *  Targeting rules would drop this posting before scoring. Nothing is hidden — the
+ *  posting still shows everywhere on the board, and Auto-apply still works. */
+function FilterNote({ job }) {
+  const rules = useTargetingRules();
+  const reason = gateReason(job, rules);
+  if (!reason) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className="inline-flex cursor-help items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground"
+          data-testid="filtered-by-rules"
+        >
+          <CircleAlert className="size-3" aria-hidden="true" />
+          filtered by your rules
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">
+        The bot would skip this posting before spending a scoring call: {REASON_TEXT[reason] || reason}.
+        Change this in Targeting; Auto-apply still works if you ask for it directly.
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Force an apply regardless of the score gate: queues the posting URL as a manual
+ *  link, which the 15-minute runner applies directly on its next pass. */
+function AddToLinksButton({ job, compact = false }) {
+  const [busy, setBusy] = useState(false);
+  if (!job.url) return null;
+  const add = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await fetch("api/links", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: job.url, company: job.company, role: job.title }),
+      });
+      const body = await r.json().catch(() => null);
+      if (r.status === 401) {
+        toast.error("Sign in with the owner account to queue manual links.");
+      } else if (!r.ok) {
+        toast.error(body?.error || `Could not add the link (${r.status}).`);
+      } else {
+        toast.success(`Queued — the bot applies to this on the next 15-minute run. Manage it in Targeting → Links.`);
+      }
+    } catch {
+      toast.error("Could not reach the links API.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button type="button" variant="ghost" size={compact ? "sm" : "sm"} className={compact ? "h-8 px-2 text-xs" : "h-9 px-2.5 text-xs text-muted-foreground"}
+      onClick={add} disabled={busy} aria-label="Add to manual links"
+      title="Queue this posting as a manual link — the bot applies to it directly, bypassing the score gate">
+      <Link2 aria-hidden="true" />
+      <span className="hidden sm:inline">Add to manual links</span>
+      <span className="sm:hidden">Manual link</span>
+    </Button>
+  );
+}
+
 // Only in the sheet: the header's says "Back to jobs", the slim bar's is the arrow alone.
 // The header's is the way out on a phone, so it keeps a 40px target.
 function BackButton({ onClose, compact = false }) {
@@ -389,7 +511,11 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
         <div className="detail-actions mt-4 flex flex-wrap items-center gap-2">
           <AutoApplyButton job={job} />
           <ApplyLink job={job} />
+          <AddToLinksButton job={job} />
           <SaveButton job={job} isSaved={isSaved} />
+        </div>
+        <div className="mt-2">
+          <FilterNote job={job} />
         </div>
       </div>
       <Suspense fallback={null}>

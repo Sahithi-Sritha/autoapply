@@ -59,6 +59,7 @@ const PAGE_REDIRECTS = {
   "/dashboard": "/home-feed",
   "/applied": "/pipeline",
   "/auto-applied": "/audit",
+  "/in.html": "/?location=India",
 };
 
 // Static job data (dist/api/*.json: results, all-jobs, firm pages, description

@@ -141,7 +141,7 @@ function serveStatic(req, res) {
   }
   // Friendly routes and retired paths, matching aws/server.mjs.
   const PAGE_ROUTES = { "/home-feed": "home-feed.html", "/pipeline": "applied.html", "/audit": "auto-applied.html", "/targeting": "targeting.html", "/admin": "admin.html" };
-  const PAGE_REDIRECTS = { "/dashboard": "/home-feed", "/applied": "/pipeline", "/auto-applied": "/audit" };
+  const PAGE_REDIRECTS = { "/dashboard": "/home-feed", "/applied": "/pipeline", "/auto-applied": "/audit", "/in.html": "/?location=India" };
   if (PAGE_REDIRECTS[urlPath]) { res.writeHead(302, { location: PAGE_REDIRECTS[urlPath] }).end(); return; }
   const routed = PAGE_ROUTES[urlPath];
   const full = path.join(SITE, routed || (urlPath === "/" ? "index.html" : urlPath));

@@ -12,6 +12,7 @@
 import CompanySuggestion from "./components/CompanySuggestion.jsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { SearchXIcon } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { CONTAINER } from "@/lib/layout.js";
 import { tabsListVariants } from "@/components/ui/tabs";
@@ -33,6 +34,7 @@ import { decode } from "./lib/presets.js";
 import { useFilterState } from "./lib/useFilterState.js";
 import { useColumns } from "./lib/useColumns.js";
 import { useSeen } from "./lib/seen.js";
+import { loadJobs } from "./lib/jobs.js";
 import HideOpened from "./components/HideOpened.jsx";
 import { firmLabel } from "./data.js";
 
@@ -133,9 +135,21 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
   const [selectedId, setSelectedId] = useState(null);
   const [sheetOpen, setSheetOpen] = useState(false); // the description over the list, under 1100px
   const [expanded, setExpanded] = useState(() => new Set());
+  // The preset chips above the filters: All (the US list as it is), India (the India
+  // dataset inline, replacing the old /in.html page), Remote and Visa-sponsored
+  // (predicates over the current list). ?location=India activates India, which is
+  // where /in.html redirects to.
+  const [preset, setPreset] = useState(() => (new URLSearchParams(location.search).get("location") || "").toLowerCase() === "india" ? "india" : "all");
+  const [indiaJobs, setIndiaJobs] = useState(null);
+  const [indiaError, setIndiaError] = useState(null);
+  useEffect(() => {
+    if (preset !== "india" || indiaJobs || indiaError) return;
+    loadJobs("api/in/all-jobs.json").then(setIndiaJobs, (err) => { setIndiaError(err.message || "could not load"); toast.error("The India list could not be loaded — showing the US list."); setPreset("all"); });
+  }, [preset, indiaJobs, indiaError]);
   const wide = useMedia("(min-width: 1100px)");
   const narrow = !wide;
-  const dims = useMemo(() => dimensions({ showFirms, firmLabel, country }), [showFirms, country]);
+  const effectiveCountry = preset === "india" ? "IN" : country;
+  const dims = useMemo(() => dimensions({ showFirms, firmLabel, country: effectiveCountry }), [showFirms, effectiveCountry]);
   const { filters, setFilters, page, setPage, view, setView, canUndo, undo, reset, settle } = useFilterState(dims);
 
   const splitRef = useRef(null), dividerRef = useRef(null), paneRef = useRef(null), listRef = useRef(null);
@@ -154,14 +168,24 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
     contextLabel,
   }), [dims, contextLabel]);
 
+  // The preset narrows the whole workspace before the filters see anything, so the
+  // facet counts, the results and the opened-notes all agree with what is on screen.
+  const baseJobs = useMemo(() => {
+    if (preset === "india") return indiaJobs;
+    if (!jobs) return jobs;
+    if (preset === "remote") return jobs.filter((j) => j.remote);
+    if (preset === "visa") return jobs.filter((j) => j.sponsorship === "yes");
+    return jobs;
+  }, [preset, indiaJobs, jobs]);
+
   // Opened roles (lib/seen.js): the Hide filters and the "N opened" notes.
   const seenMap = useSeen();
   const seen = useMemo(() => new Set(Object.keys(seenMap)), [seenMap]);
   const openedByCompany = useMemo(() => {
     const m = new Map();
-    for (const j of jobs || []) if (j.job_id && seen.has(j.job_id)) m.set(j.company, (m.get(j.company) || 0) + 1);
+    for (const j of baseJobs || []) if (j.job_id && seen.has(j.job_id)) m.set(j.company, (m.get(j.company) || 0) + 1);
     return m;
-  }, [jobs, seen]);
+  }, [baseJobs, seen]);
   const openedCompanies = useMemo(() => new Set(openedByCompany.keys()), [openedByCompany]);
   const filterOpts = { seen, openedCompanies };
 
@@ -170,7 +194,7 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
   // a slow CPU. filter() keeps the order, so the result is the same, except for "Most
   // roles", which ranks companies by their count among the matches and so still sorts
   // after the filter.
-  const ordered = useMemo(() => (jobs && filters.sort !== "count" ? sortJobs(jobs, filters.sort) : jobs), [jobs, filters.sort]);
+  const ordered = useMemo(() => (baseJobs && filters.sort !== "count" ? sortJobs(baseJobs, filters.sort) : baseJobs), [baseJobs, filters.sort]);
   const results = useMemo(() => (ordered ? filterJobs(ordered, filters, dims, filterOpts) : []), [ordered, filters, dims, seen, openedCompanies]); // eslint-disable-line react-hooks/exhaustive-deps
   const sorted = useMemo(() => (filters.sort === "count" ? sortJobs(results, "count") : results), [results, filters.sort]);
   const groups = useMemo(() => (view === "grouped" ? buildGroups(sorted, filters.sort) : []), [view, sorted, filters.sort]);
@@ -184,11 +208,11 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
   const visibleJobs = view === "flat" ? sorted.slice(start, start + perPage) : [];
   const visibleGroups = view === "grouped" ? groups.slice(start, start + perPage) : [];
 
-  useEffect(() => { if (jobs) settle(pageCount); }, [jobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (baseJobs) settle(pageCount); }, [baseJobs]); // eslint-disable-line react-hooks/exhaustive-deps
   // The resume match card is a separate chunk (DetailPane); fetch it once the jobs are in.
   useEffect(() => { if (jobs) preloadResumeMatch(); }, [!!jobs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const selected = selectedId ? (jobs || []).find((j) => j.job_id === selectedId) : null;
+  const selected = selectedId ? (baseJobs || jobs || []).find((j) => j.job_id === selectedId) : null;
   const open = wide ? !!selected : sheetOpen && !!selected;
 
   // ---- selecting and closing ----
@@ -460,11 +484,42 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
     </Empty>
   );
 
+  const chips = [
+    { id: "all", label: "All" },
+    { id: "india", label: "India" },
+    { id: "remote", label: "Remote" },
+    { id: "visa", label: "Visa-sponsored" },
+  ];
+  const loadingPreset = preset === "india" && !indiaJobs && !indiaError;
+
   return (
     <>
       {jobs ? (
+        <div className={cn(CONTAINER, "flex flex-wrap items-center gap-1.5 pt-3")} role="group" aria-label="Quick presets">
+          {chips.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              aria-pressed={preset === c.id}
+              disabled={loadingPreset}
+              onClick={() => setPreset(c.id)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-xs font-medium transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring",
+                preset === c.id ? "border-foreground bg-foreground text-primary-foreground" : "text-muted-foreground",
+              )}
+            >
+              {c.label}
+            </button>
+          ))}
+          {loadingPreset && <span className="text-xs text-muted-foreground">loading the India list…</span>}
+          {preset === "india" && indiaJobs && (
+            <span className="text-xs text-muted-foreground">the India list — {indiaJobs.length.toLocaleString()} roles</span>
+          )}
+        </div>
+      ) : null}
+      {jobs ? (
         <Filters dims={dims} filters={filters} onChange={setFilters} onReset={reset} canUndo={canUndo} onUndo={undo}
-          total={sorted.length} naming={naming} countsFor={(d) => countsFor(jobs, filters, d, dims, filterOpts)} showSalary={country === "US"}
+          total={sorted.length} naming={naming} countsFor={(d) => countsFor(baseJobs || [], filters, d, dims, filterOpts)} showSalary={effectiveCountry === "US"}
           history={{ jobs, seen: seenMap }} />
       ) : (
         // The toolbar's place while the jobs load (its filters count them). It copies both
