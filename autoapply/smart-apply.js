@@ -44,7 +44,7 @@ function evaluateEligibility(assessment, minScore = 80) {
 }
 
 async function recordOutcome(payload, env = process.env) {
-  const base = (env.SITE_API_URL || env.SITE_ORIGIN || "").replace(/\/+$/, "");
+  const base = (env.SITE_API_URL || env.SITE_ORIGIN || "https://find-jobs-w2do.onrender.com").replace(/\/+$/, "");
   const key = env.SCRAPE_ADMIN_KEY || "";
   if (!base || !key) return { recorded: false, reason: "unconfigured" };
   try {
@@ -149,7 +149,7 @@ async function processCandidate({
   }
 
   const status = result.status === "submitted" ? "submitted" : "needs_review";
-  await recordFn({
+  const recorded = await recordFn({
     recordApplication: result.status === "submitted" || result.status === "needs_review",
     url: job.url,
     title: result.title || job.title,
@@ -174,7 +174,14 @@ async function processCandidate({
     },
   });
 
-  return { action: result.status, matchScore, tailoredKeywords, result };
+  if (!recorded.recorded) {
+    // A silent recording failure looks exactly like a bot that never ran: the run
+    // goes green, the dashboard stays empty. Say it, loudly, and fail the run so
+    // the red cross in the Actions tab is the first thing anyone sees.
+    console.error(`[record FAILED] ${recorded.reason || recorded.error || "unknown"} — the outcome was NOT saved to the site: ${result.status} for ${job.url}`);
+    process.exitCode = 1;
+  }
+  return { action: result.status, matchScore, tailoredKeywords, result, recorded: recorded.recorded };
 }
 
 async function main() {
@@ -202,6 +209,7 @@ async function main() {
         if (job.id) seen.add(job.id);
         if (outcome.action === "submitted") submitted++;
         console.log(`[${outcome.action}] ${job.company_name || ""} - ${job.title || job.url} (match=${outcome.matchScore ?? "n/a"})`);
+        if (outcome.recorded === false) console.error(`[record FAILED] see the line above — this outcome never reached the dashboard.`);
       } catch (err) {
         console.error(`[error] ${job.url}: ${err.message}`);
       }

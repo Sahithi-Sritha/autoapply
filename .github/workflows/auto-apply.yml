@@ -108,7 +108,7 @@ jobs:
           AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
-          SITE_API_URL: ${{ vars.SITE_API_URL || 'https://v7ogkcujy5bcq6hhyygjrs6v5y0xygut.lambda-url.us-east-1.on.aws' }}
+          SITE_API_URL: ${{ vars.SITE_API_URL || 'https://find-jobs-w2do.onrender.com' }}
           SCRAPE_ADMIN_KEY: ${{ secrets.SCRAPE_ADMIN_KEY }}
           APPLY_JOB_URL: ${{ inputs.single_job_url }}
           APPLY_JOB_TITLE: ${{ inputs.single_job_title }}
