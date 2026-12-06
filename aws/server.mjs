@@ -53,6 +53,12 @@ const ANALYTICS = new Set(["/click", "/filter", "/like", "/feedback", "/stats", 
 // in-process cache. The workflow's CloudFront invalidation keeps this fresh;
 // no deploy of this service is involved in a scrape.
 const DATA_ORIGIN = (process.env.DATA_ORIGIN || "").replace(/\/$/, "");
+// Guard against pointing DATA_ORIGIN at this very service: the proxy would fetch
+// from itself, each response triggering the same route again — an unbounded
+// recursion that pinned the instance with sockets and hung every data request
+// while healthz still answered. Comparing hosts makes that configuration fail
+// loudly and fall through to the local files instead.
+const DATA_ORIGIN_HOST = DATA_ORIGIN ? new URL(DATA_ORIGIN).host : "";
 const DATA_FALLBACK_DIR = process.env.DATA_FALLBACK_DIR || path.join(ROOT, "dist", "api");
 const DATA_SAFE_RE = /^\/api\/[a-z0-9][a-z0-9\/-]*\.json$/;
 // Small files are cached in-process; big ones stream straight through. Buffering
@@ -75,9 +81,17 @@ function dataCachePut(key, entry) {
   }
 }
 
-async function serveData(res, url) {
+async function serveData(res, url, host) {
   const key = url.pathname;
   if (!DATA_SAFE_RE.test(key)) return notFound(res);
+
+  if (DATA_ORIGIN_HOST && host && host.split(":")[0] === DATA_ORIGIN_HOST.split(":")[0]) {
+    console.error(
+      `DATA_ORIGIN (${DATA_ORIGIN}) points at this service itself; refusing to proxy ${key} into a loop. ` +
+      "Set DATA_ORIGIN to the origin that serves the scraper's dist/api files (the CloudFront distribution)."
+    );
+    return notFound(res);
+  }
 
   const hit = dataCache.get(key);
   if (hit && hit.until > Date.now()) {
@@ -248,7 +262,7 @@ const server = http.createServer(async (req, res) => {
       return reply(res, await analyticsHandler(event, null));
     }
     if (req.method !== "GET" && req.method !== "HEAD") return notFound(res);
-    if (url.pathname.startsWith("/api/")) return serveData(res, url);
+    if (url.pathname.startsWith("/api/")) return serveData(res, url, req.headers.host);
     return await serveStatic(res, url);
   } catch (err) {
     console.error(new Date().toISOString(), req.method, url.pathname, err.name, err.message);
