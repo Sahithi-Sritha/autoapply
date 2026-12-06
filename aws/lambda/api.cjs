@@ -313,6 +313,7 @@ async function releaseAction(event, context) {
     await api.migrate(fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8'));
     return { ok: true, migrated: true };
   }
+  if (event.releaseAction === 'export') return exportDatabase(event, context);
   if (event.releaseAction === 'smoke') {
     await api.migrate('SELECT 1');
     const google = await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(10000) });
@@ -325,5 +326,57 @@ async function releaseAction(event, context) {
     return { ok: true, database: true, google: true, resumeFiles: files ? true : 'not configured', modelReachable: true, authConfigured: !!process.env.GOOGLE_CLIENT_ID, modelConfigured: !!jev.apiKeyFor(process.env) };
   }
   throw new Error('Unknown release action.');
+}
+
+// One-off migration to Render Postgres: the RDS is no longer reachable from
+// outside AWS, but this function runs next to it, so it does the export. Every
+// public table goes to S3 as gzipped JSON-lines under _migration/, and the
+// response carries presigned GET URLs (1 h) so the restore side needs no AWS
+// credentials. Run again with { releaseAction: 'export', tables: [...] } to
+// redo specific tables.
+async function exportDatabase(event, context) {
+  const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+  const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+  const zlib = require('node:zlib');
+  const bucket = process.env.RESUME_BUCKET;
+  if (!bucket) throw new Error('RESUME_BUCKET is not set: nowhere to put the export.');
+  const s3 = new S3Client({ region: process.env.AWS_REGION || 'us-east-1', requestHandler: { connectionTimeout: 5000, requestTimeout: 30000 } });
+
+  const names = (await api.migrate(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
+  )).rows.map((r) => r.name);
+  const wanted = Array.isArray(event.tables) && event.tables.length ? event.tables : names;
+  const unknown = wanted.filter((t) => !names.includes(t));
+  if (unknown.length) throw new Error('Unknown tables: ' + unknown.join(', '));
+
+  const out = [];
+  for (const table of wanted) {
+    const count = (await api.migrate(`SELECT count(*)::bigint AS n FROM "${table}"`)).rows[0].n;
+    if (count === 0) { out.push({ table, rows: 0 }); continue; }
+
+    // Order by the primary key so OFFSET paging is stable for the length of the
+    // export (no other writer is expected during the migration).
+    const pk = (await api.migrate(
+      `SELECT a.attname AS col FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)` +
+      ` WHERE i.indrelid = '"${table}"'::regclass AND i.indisprimary ORDER BY a.attnum`
+    )).rows.map((r) => `"${r.col}"`);
+    if (!pk.length) throw new Error(`Table ${table} has no primary key; add it to the exporter by hand.`);
+
+    const CHUNK = 500;
+    const lines = [];
+    for (let offset = 0; offset < count; offset += CHUNK) {
+      const page = (await api.migrate(
+        `SELECT row_to_json(t)::text AS row FROM (SELECT * FROM "${table}" ORDER BY ${pk.join(', ')} LIMIT ${CHUNK} OFFSET ${offset}) t`
+      )).rows;
+      for (const r of page) lines.push(r.row);
+    }
+
+    const body = zlib.gzipSync(Buffer.from(lines.join('\n') + '\n'));
+    const key = `_migration/${table}.jsonl.gz`;
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: 'application/gzip' }));
+    const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 3600 });
+    out.push({ table, rows: count, bytes: body.length, url });
+  }
+  return { ok: true, exported: out };
 }
 module.exports = { handle, releaseAction, close: () => api.close() };
