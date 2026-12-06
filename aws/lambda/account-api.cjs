@@ -236,7 +236,7 @@ function createAccountApi({ getDescription, env = process.env }) {
     // a repo commit. The scheduled runner also pulls this list with the admin key.
     if (route === "/api/apply/answers") {
       const sessionAccount = await accountStore().fromSession(sessionToken(req));
-      if (!isAdmin && !(sessionAccount && sessionAccount.is_admin)) {
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) {
         throw httpError(401, "Sign in with the owner account to manage answers.");
       }
       if (m === "GET") return [200, { answers: await applyStore().listAnswers() }];
