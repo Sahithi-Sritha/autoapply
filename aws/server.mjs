@@ -22,6 +22,8 @@ import http from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -53,8 +55,13 @@ const ANALYTICS = new Set(["/click", "/filter", "/like", "/feedback", "/stats", 
 const DATA_ORIGIN = (process.env.DATA_ORIGIN || "").replace(/\/$/, "");
 const DATA_FALLBACK_DIR = process.env.DATA_FALLBACK_DIR || path.join(ROOT, "dist", "api");
 const DATA_SAFE_RE = /^\/api\/[a-z0-9][a-z0-9\/-]*\.json$/;
+// Small files are cached in-process; big ones stream straight through. Buffering
+// a 38 MB results.json (and the browser retrying it) pinned the free instance's
+// 512 MB and Render killed the service in a restart loop — the 502s the pages
+// saw with no error anywhere. Streaming keeps the RSS flat no matter the file.
 const DATA_MAX_FILE = 64 * 1024 * 1024;
-const DATA_CACHE_BYTES = 160 * 1024 * 1024;
+const DATA_CACHE_FILE = 2 * 1024 * 1024; // only cache files up to this size
+const DATA_CACHE_BYTES = 32 * 1024 * 1024;
 const dataCache = new Map(); // pathname -> { until, contentType, body }
 let dataCacheBytes = 0;
 
@@ -83,21 +90,33 @@ async function serveData(res, url) {
 
   if (DATA_ORIGIN) {
     const upstream = await fetch(DATA_ORIGIN + key, { signal: AbortSignal.timeout(30000) });
-    if (!upstream.ok) return notFound(res);
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    if (buf.length > DATA_MAX_FILE) return notFound(res);
-    const cacheControl = upstream.headers.get("cache-control") || "";
-    const maxAge = /max-age=(\d+)/.exec(cacheControl)?.[1];
-    dataCachePut(key, {
-      until: Date.now() + 1000 * Number(maxAge || 300),
-      contentType: upstream.headers.get("content-type") || "application/json; charset=utf-8",
-      body: buf,
-    });
-    res.writeHead(200, {
+    if (!upstream.ok || !upstream.body) return notFound(res);
+    const headers = {
       "content-type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
       "cache-control": "public, max-age=60, stale-while-revalidate=300",
+    };
+    const declared = Number(upstream.headers.get("content-length") || 0);
+    if (declared > DATA_MAX_FILE) return notFound(res);
+
+    // Small file: buffer it and remember it, so hot shards don't re-fetch.
+    if (declared && declared <= DATA_CACHE_FILE) {
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      dataCachePut(key, { until: Date.now() + 1000 * 300, contentType: headers["content-type"], body: buf });
+      res.writeHead(200, headers);
+      return res.end(buf);
+    }
+
+    // Big or unknown size: stream to the client, aborting past the cap. The
+    // cache-control still lets the browser cache it; the server holds one copy
+    // in flight instead of one per visitor in RAM.
+    res.writeHead(200, headers);
+    let sent = 0;
+    const source = Readable.fromWeb(upstream.body);
+    source.on("data", (chunk) => {
+      sent += chunk.length;
+      if (sent > DATA_MAX_FILE) source.destroy(new Error("data file too large"));
     });
-    return res.end(buf);
+    return await pipeline(source, res);
   }
 
   // No origin configured (local dev): serve the last local build.js output.
@@ -261,3 +280,12 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
     setTimeout(() => process.exit(0), 3000).unref();
   });
 }
+
+// Never fail silently again: an unhandled rejection used to kill Node with no
+// output, which looked to the pages like a 502 from nowhere.
+process.on("unhandledRejection", (err) => {
+  console.error("UNHANDLED REJECTION:", err && (err.stack || err.message || err));
+});
+process.on("uncaughtException", (err) => {
+  console.error("UNCAUGHT EXCEPTION:", err && (err.stack || err.message || err));
+});
