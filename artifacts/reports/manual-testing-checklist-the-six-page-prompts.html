@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Manual testing checklist — page build-out</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 56rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; line-height: 1.55; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.1rem; margin-top: 2.2rem; border-bottom: 1px solid #8884; padding-bottom: .3rem; }
+  .meta { color: #777; font-size: .9rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid #8883; vertical-align: top; }
+  th { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: #777; }
+  .tag { display: inline-block; border: 1px solid #8886; border-radius: 999px; padding: 0 .55rem; font-size: .75rem; }
+  .you { border-color: #b45309; color: #b45309; } .me { border-color: #15803d; color: #15803d; }
+  .box { border: 1px solid #8886; border-radius: .5rem; padding: .9rem 1rem; margin: 1rem 0; }
+  .box.warn { border-color: #b45309; }
+  ul { padding-left: 1.2rem; } li { margin: .25rem 0; }
+  input[type=checkbox] { margin-right: .45rem; transform: translateY(1px); }
+  code { background: #8881; border-radius: .25rem; padding: .05rem .3rem; font-size: .85em; }
+  a { color: inherit; }
+  .foot { margin-top: 3rem; color: #777; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Manual testing checklist</h1>
+<p class="meta">The six page prompts (Targeting, Home Feed, Pipeline, Audit, Jobs, Admin) — what I already verified, and what only you can check. Tick as you go.</p>
+
+<div class="box warn">
+<strong>Do these first — they unblock everything else.</strong> Every page is data-hungry: the applications table is empty and the drop ledger is empty until a real auto-apply run records something. Trigger one run and the whole suite lights up.
+</div>
+
+<h2>1 · The one run that unlocks the suite</h2>
+<ul>
+<li><input type="checkbox"> Open <a href="https://find-jobs-w2do.onrender.com/admin"><code>/admin</code></a>, press <strong>Scrape now</strong> (or wait for the next 15-min cron). Then open the GitHub Actions run for <em>Auto-apply</em> and read the log.</li>
+<li><input type="checkbox"> Look for these log lines: <code>[filtered] &lt;reason&gt; — &lt;postingId&gt;</code> (pre-score gate working), <code>[answers] merged the site's saved answers into the question bank</code> (the answer loop is live), <code>[submitted]</code> / <code>[needs_review]</code>, and at the end <code>Smart auto-apply finished: … N filtered by targeting …</code></li>
+<li><input type="checkbox"> <strong>If you see</strong> <code>[record FAILED] run stats: …</code> — paste me the line; the Audit run feed will show "no counts recorded" until that's fixed.</li>
+</ul>
+
+<h2>2 · Targeting — <code>/targeting</code></h2>
+<p><span class="tag me">I tested</span> Rules round-trip through the DB (saved and re-read), both auth paths (owner session + admin key), the live preview precedence in a real browser, autosave toast + pending/failed badges, link create/delete/queue, 188 unit tests.</p>
+<p><span class="tag you">You test</span> (2 min, signed in as yourself):</p>
+<ul>
+<li><input type="checkbox"> Drag the threshold slider, edit a role rule, add a saved answer → see "Saved." toast → <strong>reload the page</strong> → everything still there.</li>
+<li><input type="checkbox"> Live preview: paste a title you know should be excluded → it says <em>dropped</em> with the rule that fired.</li>
+<li><input type="checkbox"> Links tab: paste one <strong>real</strong> Greenhouse/Lever/Ashby URL → it shows <em>queued</em> → press <strong>Apply now</strong> → badge flips to <em>applying</em>, then to applied/needs-answer/failed after the run. LinkedIn/Workday URLs will fail — that's known.</li>
+</ul>
+
+<h2>3 · Home Feed — <code>/home-feed</code></h2>
+<p><span class="tag me">I tested</span> All three banner states with seeded data, the queue card + answer flow end-to-end (answer → card leaves → banner flips), "via link" tagging, details dialog, empty states. Cleaned all smoke data afterwards.</p>
+<p><span class="tag you">You test</span> (needs a real blocked application from step 1):</p>
+<ul>
+<li><input type="checkbox"> With a pending question: banner says "N need your answer" → answer it → card disappears → banner flips to "All clear".</li>
+<li><input type="checkbox"> The promise is now real: after your answer, the <strong>next</strong> 15-min run re-applies — look for <code>[re-apply:…]</code> in the runner log and the application moving to Applied in Pipeline.</li>
+<li><input type="checkbox"> Today, with no data, you should see the calm "All clear. No new applications yet" banner with the two links — that is correct, not broken.</li>
+</ul>
+
+<h2>4 · Pipeline — <code>/pipeline</code></h2>
+<p><span class="tag me">I tested</span> With 6 seeded apps across all stages: funnel click filters + clears, source filter splits auto/link, search, sort by match, stage dropdown + quick-move persist across reload and update funnel counts, details dialog content, redirects. Smoke data removed.</p>
+<p><span class="tag you">You test</span> (once real applications exist):</p>
+<ul>
+<li><input type="checkbox"> Click funnel bars → list filters; click again → clears.</li>
+<li><input type="checkbox"> Change a stage with the dropdown AND with a quick-move button → reload → still changed, funnel counts moved.</li>
+<li><input type="checkbox"> Old bookmarks: <code>/applied</code> lands here, <code>/dashboard</code> lands on Home Feed.</li>
+</ul>
+
+<h2>5 · Audit — <code>/audit</code></h2>
+<p><span class="tag me">I tested</span> Drop-log table + reason filter + pagination with seeded reasons, per-application cards (source badge, resume, filled fields, answers), saved-answers table gone + Targeting link, details dialog, and the run-feed join logic with mocked GitHub data. Endpoints live in production.</p>
+<p><span class="tag you">You test</span> (after the first real run):</p>
+<ul>
+<li><input type="checkbox"> Run feed shows the latest run with real counts — scraped / filtered / scored / applied / needs-answer — and a working GitHub logs link.</li>
+<li><input type="checkbox"> Filter log fills with the same reason codes the runner printed. This is your proof the Targeting rules save Gemini calls.</li>
+<li><input type="checkbox"> Data-freshness line shows sane times (last scrape will be from the twice-daily publish).</li>
+</ul>
+
+<h2>6 · Jobs — <code>/</code> (board unchanged otherwise)</h2>
+<p><span class="tag me">I tested</span> Chips against live data (All 13,423 · India 2,036 inline, no navigation · Remote 4,309 subset), the redirect <code>/in.html → /?location=India</code>, the filtered-tag on 4 of 5 sampled postings with correct tooltip reasons and absent on a passing one, manual-link creation from a job card (queued, then deleted).</p>
+<p><span class="tag you">You test</span> (3 min):</p>
+<ul>
+<li><input type="checkbox"> India chip: the list swaps inline and the HQ filter appears; the URL stays on <code>/</code>. Old <code>/in.html</code> bookmarks land here.</li>
+<li><input type="checkbox"> <strong>Visa-sponsored chip:</strong> shows 0 roles today — expected. The sponsorship field only reaches the browser after the next scrape publishes. Re-check after the next publish; if still 0 while postings mention visa, tell me.</li>
+<li><input type="checkbox"> Open a few postings: some show the muted "filtered by your rules" tag (expected with the seed include/exclude rules), Auto-apply still works on them.</li>
+<li><input type="checkbox"> "Add to manual links" on a posting you actually want forced → it appears in Targeting → Links as queued.</li>
+<li><input type="checkbox"> Signed out (or incognito): no tag shows, and "Add to manual links" gives a clear sign-in error — not silence.</li>
+</ul>
+
+<h2>7 · Admin — <code>/admin</code></h2>
+<p><span class="tag me">I tested</span> Nav has no Admin; gear sits next to the bell at desktop and phone widths and opens /admin; freshness text gone; Open Audit link present; no JS errors.</p>
+<p><span class="tag you">You test</span>:</p>
+<ul>
+<li><input type="checkbox"> On your actual phone: gear is where you want it beside the bell.</li>
+<li><input type="checkbox"> Press <strong>Scrape now</strong> once (owner session, no key prompt) and confirm the run appears in Recent runs.</li>
+</ul>
+
+<h2>Environment variables &amp; config</h2>
+<ul>
+<li><input type="checkbox"> <strong>Nothing new is required.</strong> All six pages run on existing config (Render env + Supabase + repo secrets).</li>
+<li><input type="checkbox"> Verify in GitHub → repo <strong>Settings → Secrets and variables → Actions</strong>: <code>SITE_API_URL=https://find-jobs-w2do.onrender.com</code> must be a <em>Variable</em> (not a Secret) — the runner's stats POST and the record endpoint depend on it.</li>
+<li><input type="checkbox"> <code>SCRAPE_ADMIN_KEY</code> secret exists (it does) — the runner uses it for /api/runs, /api/queue/ready, and the answers merge.</li>
+<li><input type="checkbox"> Schema additions were already migrated on Supabase (<code>targeting</code>, <code>manual_links</code>, <code>targeting_drops</code>, <code>run_stats</code>, <code>applications.source</code>). Nothing to do.</li>
+<li><input type="checkbox"> Still pending from earlier work (not these prompts): <strong>rotate the Supabase DB password</strong> (it passed through chat) and update <code>PGPASSWORD</code> on Render; confirm the Google OAuth redirect URI fix in Supabase if you want Google sign-in.</li>
+</ul>
+
+<div class="foot">Everything auto-deploys on push to main (Render). If anything above misbehaves, the fastest debug is the GitHub Actions run log + the browser console — paste me both.</div>
+</body>
+</html>

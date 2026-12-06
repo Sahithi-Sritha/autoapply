@@ -27,6 +27,7 @@
   const STATUSES = [
     { id: "needs_review", label: "Needs your review", step: 0, tone: "attention", done: false },
     { id: "ready", label: "Ready — applies next run", step: 0, tone: "open", done: false },
+    { id: "error", label: "Couldn't apply", step: 0, tone: "attention", done: false },
     { id: "submitted", label: "Applied", step: 1, tone: "open", done: false },
     { id: "oa", label: "Online assessment", step: 2, tone: "attention", done: false },
     { id: "screening", label: "Screening", step: 3, tone: "open", done: false },
@@ -120,9 +121,10 @@
   function normalise(input, now = Date.now()) {
     const url = cleanUrl(input?.url) || text(input?.url, 2048);
     const status = isStatus(input?.status) ? input.status : "submitted";
+    const NOT_SENT = new Set(["needs_review", "ready", "error"]);
     const appliedAt = input?.appliedAt
       ? new Date(input.appliedAt).toISOString()
-      : status === "needs_review" ? null : new Date(now).toISOString();
+      : NOT_SENT.has(status) ? null : new Date(now).toISOString();
     const rejectedAtStage = status === "rejected" && REJECTION_LEVELS.includes(input?.rejectedAtStage)
       ? input.rejectedAtStage
       : null;

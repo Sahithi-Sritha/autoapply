@@ -109,6 +109,9 @@ async function recordOutcome(payload, env = process.env) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000),
     });
+    if (!res.ok && res.status === 401) {
+      return { recorded: false, status: 401, reason: "the site rejected the admin key — SCRAPE_ADMIN_KEY must be the same value in the repo secret and on the site" };
+    }
     return { recorded: res.ok, status: res.status };
   } catch (err) {
     return { recorded: false, error: err.message };
@@ -155,11 +158,37 @@ async function processCandidate({
   let tailoredPdfPath = null;
 
   if (hasModel && resumeText && resumeText.length >= 100 && plain.length >= 80) {
-    const assessment = await assessFn(resumeText, {
-      job_id: job.id || job.url,
-      title: job.title || "",
-      html: job.html || "",
-    });
+    let assessment;
+    try {
+      assessment = await assessFn(resumeText, {
+        job_id: job.id || job.url,
+        title: job.title || "",
+        html: job.html || "",
+      });
+    } catch (err) {
+      // Scoring failed (empty description, unparseable JD, provider outage): record
+      // it so the pipeline shows the attempt instead of the run just staying green.
+      await recordFn({
+        recordApplication: true,
+        url: job.url,
+        jobId: job.id,
+        source,
+        linkId,
+        title: job.title,
+        company: job.company_name,
+        status: "error",
+        detail: err.message,
+        notification: {
+          kind: "fit_warning",
+          jobId: job.id,
+          jobUrl: job.url,
+          title: `Couldn't apply: ${job.title || job.company_name || job.url}`,
+          body: String(err.message || "The resume analysis failed.").slice(0, 300),
+        },
+      });
+      if (mode === "single") process.exitCode = 1;
+      return { action: "error", reason: err.message };
+    }
     const gate = evaluateEligibility(assessment, minScore);
     matchScore = gate.score;
 
@@ -321,6 +350,22 @@ async function main() {
         if (outcome.recorded === false) console.error(`[record FAILED] see the line above — this outcome never reached the dashboard.`);
       } catch (err) {
         console.error(`[error] ${job.url}: ${err.message}`);
+        // An apply-stage failure is an outcome too: record it so Pipeline shows the
+        // attempt, and in single mode (the owner pressed a button) turn the run red.
+        try {
+          await recordFn({
+            recordApplication: true,
+            url: job.url,
+            jobId: job.id,
+            source,
+            linkId,
+            title: job.title,
+            company: job.company_name,
+            status: "error",
+            detail: err.message,
+          });
+        } catch { /* recording itself is broken; the log line above still shows it */ }
+        if (data.mode === "single") process.exitCode = 1;
       }
     }
     saveSeenSet(seen);

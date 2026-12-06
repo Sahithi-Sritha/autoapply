@@ -8,6 +8,7 @@ roles, and prints JSON to stdout (or writes to the path in argv[1]).
 
 import html
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -103,12 +104,20 @@ def fetch_board_with_descriptions(company: dict) -> list[dict]:
 
 
 def fetch_single_job_description(url: str) -> dict:
-    """Best-effort description fetch for an explicit URL (manual or Telegram)."""
+    """Best-effort description fetch for an explicit URL (manual or Telegram).
+
+    ATS pages carry hundreds of KB of scripts and styles before the posting text:
+    Wayground's Lever page is 726 KB with the description far past the first 60 KB,
+    which used to leave the scorer nothing to read ("No requirements could be
+    found"). So strip the noise first, then cap what is left."""
     info = {"url": url, "title": "", "company_name": "", "html": "", "ats": None}
     try:
         r = requests.get(url, timeout=TIMEOUT, headers={"user-agent": "Mozilla/5.0"})
         if r.ok:
-            info["html"] = r.text[:60000]
+            html = r.text
+            html = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", html)
+            html = re.sub(r"(?s)<!--.*?-->", " ", html)
+            info["html"] = html[:200000]
     except Exception:
         pass
     return info

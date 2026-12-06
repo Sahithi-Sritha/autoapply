@@ -205,7 +205,7 @@ function createAccountApi({ getDescription, env = process.env, dispatchWorkflow 
           resume: b.resume,
           filled: b.filled,
           questions: b.questions,
-          note: b.note,
+          note: b.note ?? b.detail,
         });
         application = savedApp.record;
       }
