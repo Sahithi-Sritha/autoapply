@@ -498,6 +498,53 @@ function ApplicationRow({ item, disabled, onStatus, onDetail }) {
   );
 }
 
+/** The four numbers worth seeing first, from the pipeline summary. */
+function OverviewCards({ summary }) {
+  if (!summary) return null;
+  const decided = (summary.submitted || 0) + (summary.oa || 0) + (summary.screening || 0) + (summary.interview || 0) + (summary.offer || 0) + (summary.rejected || 0);
+  const alive = decided - (summary.rejected || 0);
+  const cards = [
+    { label: "Total applications", value: summary.total ?? 0, cls: "" },
+    { label: "Needs your answer", value: summary.needs_review || 0, cls: summary.needs_review ? "text-[color-mix(in_oklch,var(--warning)_75%,var(--foreground))]" : "" },
+    { label: "In progress", value: alive, cls: "" },
+    { label: "Interviews & offers", value: (summary.interview || 0) + (summary.offer || 0), cls: (summary.offer || 0) ? "text-success" : "" },
+    { label: "Rejected", value: summary.rejected || 0, cls: "text-muted-foreground" },
+  ];
+  return (
+    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      {cards.map((c) => (
+        <div key={c.label} className="rounded-lg border bg-card p-3">
+          <p className={cn("text-2xl font-semibold tabular", c.cls)}>{c.value}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{c.label}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** What the 15-minute runner has been doing lately, straight from GitHub Actions. */
+function RunnerFeed({ runs }) {
+  if (!runs?.length) return null;
+  const dot = (r) => (r.conclusion === "success" ? "bg-success" : r.conclusion ? "bg-destructive" : "bg-warning animate-pulse");
+  const label = (r) => (r.conclusion === "success" ? "finished" : r.conclusion || "running…");
+  return (
+    <div className="mt-4 rounded-lg border bg-card p-4" aria-label="Auto-apply runner activity">
+      <p className="text-xs font-medium text-muted-foreground">Auto-apply runner — last {runs.length} runs</p>
+      <ul className="mt-2 space-y-1.5">
+        {runs.map((r) => (
+          <li key={r.id} className="flex items-center gap-2 text-sm">
+            <span className={cn("block size-2 shrink-0 rounded-full", dot(r))} aria-hidden="true" />
+            <a href={r.url} target="_blank" rel="noopener noreferrer" className="truncate underline-offset-4 hover:underline">
+              run #{r.id}
+            </a>
+            <span className="text-muted-foreground">{label(r)} · {relativeDate(r.createdAt) || "just now"}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function Applied() {
   const { account } = useAuth();
   const [state, setState] = useState({ status: "loading", applications: [], summary: null, error: null, signedOut: false });
@@ -529,6 +576,16 @@ export default function Applied() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load(); }, [load, account?.id]);
+
+  // The runner's recent runs: what the 15-minute machine has been doing lately.
+  const loadRuns = useCallback(async () => {
+    try {
+      const r = await fetch("api/scrape", { cache: "no-store" });
+      const body = await r.json().catch(() => null);
+      if (body?.applyRuns) setApplyRuns(body.applyRuns);
+    } catch { /* the feed is a glance, not a need */ }
+  }, []);
+  useEffect(() => { loadRuns(); }, []);
 
   const onStatus = async (item, status) => {
     if (status === item.status) return;
@@ -673,7 +730,9 @@ export default function Applied() {
           {state.status === "ready" && (
             <>
               <PipelineChart summary={s} filter={filter} onFilter={setFilter} />
+              <OverviewCards summary={s} />
               <Trend applications={state.applications} />
+              <RunnerFeed runs={applyRuns} />
 
               {/* The queue that blocks the bot: questions it would not guess. Answered
                   here, they reach the next 15-minute run through the database. */}

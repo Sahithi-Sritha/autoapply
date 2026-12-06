@@ -48,24 +48,34 @@ async function dataSummary(env = process.env) {
   }
 }
 
+async function workflowRuns(workflow, env, perPage = 5) {
+  const res = await fetch(`${GH_API}/repos/${env.GH_REPO}/actions/workflows/${workflow}/runs?per_page=${perPage}`, {
+    headers: ghHeaders(env), signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  const body = await res.json();
+  return (body.workflow_runs || []).map((r) => ({
+    id: r.id, status: r.status, conclusion: r.conclusion, event: r.event,
+    createdAt: r.created_at, url: r.html_url,
+  }));
+}
+
 async function scrapeStatus(env = process.env) {
-  if (!env.GH_REPO) return { configured: false, runs: [], data: await dataSummary(env) };
+  if (!env.GH_REPO) return { configured: false, runs: [], applyRuns: [], data: await dataSummary(env) };
   try {
-    const res = await fetch(`${GH_API}/repos/${env.GH_REPO}/actions/workflows/deploy.yml/runs?per_page=5`, {
-      headers: ghHeaders(env), signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return { configured: true, error: `GitHub answered ${res.status}`, runs: [], data: await dataSummary(env) };
-    const body = await res.json();
+    const [runs, applyRuns] = await Promise.allSettled([
+      workflowRuns('deploy.yml', env),
+      workflowRuns('auto-apply.yml', env),
+    ]);
     return {
       configured: true,
-      runs: (body.workflow_runs || []).map((r) => ({
-        id: r.id, status: r.status, conclusion: r.conclusion, event: r.event,
-        createdAt: r.created_at, url: r.html_url,
-      })),
+      runs: runs.status === 'fulfilled' ? runs.value : [],
+      applyRuns: applyRuns.status === 'fulfilled' ? applyRuns.value : [],
+      error: runs.status === 'rejected' ? runs.reason?.message : (applyRuns.status === 'rejected' ? applyRuns.reason?.message : undefined),
       data: await dataSummary(env),
     };
   } catch (err) {
-    return { configured: true, error: err.message, runs: [], data: await dataSummary(env) };
+    return { configured: true, error: err.message, runs: [], applyRuns: [], data: await dataSummary(env) };
   }
 }
 
