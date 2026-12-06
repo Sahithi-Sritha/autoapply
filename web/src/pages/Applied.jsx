@@ -2,14 +2,13 @@
 // Shows an interactive stage graph (Needs review, Applied, Online assessment, Screening,
 // Interviewing, Offer, Rejected + rejection-level breakdown) where clicking any bar or
 // rejection level filters the list to the jobs that need focus.
-import { useCallback, useEffect, useMemo, useState, createElement } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2Icon,
   CircleAlertIcon,
   Code2Icon,
   FileCheck2Icon,
-  HistoryIcon,
   LogInIcon,
   PlusIcon,
   SparklesIcon,
@@ -24,15 +23,12 @@ import { ResumeSignInDialog } from "../components/Account.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { CONTAINER } from "../lib/layout.js";
 import { relativeDate } from "../lib/jobs.js";
-import { descriptionTree, loadDescription } from "../lib/descriptions.js";
 import { openSignIn, useAuth } from "../lib/auth.js";
 import "../../../shared/applied.js";
 
@@ -86,7 +82,7 @@ const NEXT_ACTIONS = {
   ],
 };
 
-function PipelineChart({ summary, filter, onFilter }) {
+export function PipelineChart({ summary, filter, onFilter }) {
   if (!summary || summary.total === 0) return null;
   const maxCount = Math.max(1, ...PIPELINE_BARS.map((b) => summary[b.id] || 0));
   const rejByStage = summary.rejectedByStage || {};
@@ -174,196 +170,7 @@ function PipelineChart({ summary, filter, onFilter }) {
 }
 
 /** Every posting as a row: what it is, how far it got, match & keywords, and quick actions. */
-// ---- the job's description, the same way the job pages show it ----------------
-function Tree({ nodes }) {
-  return nodes.map((n, i) => (typeof n === "string" ? n : createElement(n.tag, { key: i, ...n.props }, n.children.length ? <Tree nodes={n.children} /> : undefined)));
-}
-
-function useDescription(id) {
-  const [state, setState] = useState({ id: null, html: undefined });
-  useEffect(() => {
-    if (!id) return;
-    let live = true;
-    setState({ id, html: undefined });
-    loadDescription(id).then((html) => { if (live) setState({ id, html }); });
-    return () => { live = false; };
-  }, [id]);
-  return state.id === id ? state.html : undefined;
-}
-
-function Description({ jobId }) {
-  const html = useDescription(jobId);
-  const tree = useMemo(() => (html ? descriptionTree(html) : null), [html]);
-  if (!jobId) return <p className="text-sm text-muted-foreground">This application was recorded from outside the site, so its description is not stored here — the posting link above has it.</p>;
-  if (html === undefined) return <Skeleton className="h-20 w-full" />;
-  if (!html) return <p className="text-sm text-muted-foreground">The description for this posting is no longer published.</p>;
-  return <div className="detail-body max-h-[60vh] overflow-y-auto rounded-md border p-4 text-sm leading-relaxed"><Tree nodes={tree} /></div>;
-}
-
-/** One application, full screen: the timeline, the description, everything recorded. */
-function ApplicationDetail({ item, onClose }) {
-  if (!item) return null;
-  const info = statusInfo(item.status);
-  return (
-    <Dialog open={!!item} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-2xl" aria-labelledby="application-detail-title">
-        <DialogHeader>
-          <DialogTitle id="application-detail-title" className="pr-6 text-lg font-semibold">
-            {item.title || item.company || "Application"}
-          </DialogTitle>
-          <p className="text-sm text-muted-foreground">
-            {[item.company, item.ats ? item.ats.charAt(0).toUpperCase() + item.ats.slice(1) : null].filter(Boolean).join(" · ")}
-            {" · "}
-            <a href={item.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">open posting<ArrowUpRight className="inline size-3.5" aria-hidden="true" /></a>
-          </p>
-        </DialogHeader>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className={TONE[info.tone]}>{info.label}</Badge>
-          {item.matchScore != null ? (
-            <Badge variant="secondary" className="gap-1 text-xs font-normal tabular"><SparklesIcon className="size-3" aria-hidden="true" />{item.matchScore}% match</Badge>
-          ) : null}
-          {item.appliedAt ? <Badge variant="secondary" className="text-xs font-normal">applied {relativeDate(item.appliedAt)}</Badge> : <Badge variant="secondary" className="text-xs font-normal">not sent yet</Badge>}
-          {item.resume ? <Badge variant="secondary" className="gap-1 text-xs font-normal"><FileCheck2Icon className="size-3" aria-hidden="true" />{item.resume}</Badge> : null}
-        </div>
-
-        {item.history?.length ? (
-          <section aria-label="Status timeline">
-            <h3 className="flex items-center gap-1.5 text-sm font-medium"><HistoryIcon className="size-4" aria-hidden="true" />Timeline</h3>
-            <ol className="mt-2 space-y-1.5 border-l-2 pl-4 text-sm">
-              {[...item.history].reverse().map((h, i) => (
-                <li key={i} className="relative">
-                  <span className="absolute -left-[1.42rem] top-1.5 block size-2 rounded-full bg-foreground/60" aria-hidden="true" />
-                  <span className="font-medium">{statusInfo(h.status)?.label || h.status}</span>
-                  <span className="text-muted-foreground"> · {new Date(h.at).toLocaleString()}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
-        ) : null}
-
-        {item.tailoredKeywords?.length ? (
-          <section aria-label="ATS keywords">
-            <h3 className="flex items-center gap-1.5 text-sm font-medium"><Code2Icon className="size-4" aria-hidden="true" />ATS keywords the resume carried</h3>
-            <div className="mt-2 flex flex-wrap gap-1">
-              {item.tailoredKeywords.map((kw, i) => <Badge key={i} variant="outline" className="text-[11px] font-normal text-muted-foreground">{kw}</Badge>)}
-            </div>
-          </section>
-        ) : null}
-
-        {item.filled?.length ? (
-          <section aria-label="What the bot filled">
-            <h3 className="text-sm font-medium">What the bot filled ({item.filled.length})</h3>
-            <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
-              {item.filled.map((f, i) => (
-                <div key={i} className="contents">
-                  <dt className="text-muted-foreground">{f.field}</dt>
-                  <dd className="break-words">{f.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ) : null}
-
-        {item.questions?.length ? (
-          <section aria-label="Questions the form asked">
-            <h3 className="text-sm font-medium">Questions the form asked</h3>
-            <ul className="mt-2 ml-4 list-disc space-y-1 text-sm text-muted-foreground">
-              {item.questions.map((q, i) => <li key={i}>{q}</li>)}
-            </ul>
-          </section>
-        ) : null}
-
-        <section aria-label="Job description">
-          <h3 className="text-sm font-medium">Job description</h3>
-          <div className="mt-2"><Description jobId={item.jobId} /></div>
-        </section>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** The answer box for one waiting application: typed here, saved to the database,
- *  merged into the bot's knowledge at the start of its next 15-minute run. */
-function AnswerForm({ item, disabled, onSaved }) {
-  const [drafts, setDrafts] = useState({});
-  const [saving, setSaving] = useState(false);
-  const questions = (item.questions || []).filter(Boolean);
-  const any = questions.some((q) => (drafts[q] || "").trim());
-
-  const save = async () => {
-    if (saving || !any) return;
-    setSaving(true);
-    try {
-      const answers = questions.map((q) => ({ question: q, answer: (drafts[q] || "").trim() })).filter((a) => a.answer);
-      const r = await fetch("api/apply/answers", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ answers }),
-      });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) { toast.error(body.error || `Could not save the answers (${r.status}).`); return; }
-      toast.success(`Saved ${body.saved ?? answers.length} answer${(body.saved ?? answers.length) === 1 ? "" : "s"} — the next 15-minute run applies with them.`);
-      setDrafts({});
-      onSaved?.();
-    } catch {
-      toast.error("Could not reach the answers API.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="mt-3 grid gap-2 rounded-md border border-warning/40 bg-warning/5 p-3">
-      {questions.map((q) => (
-        <label key={q} className="grid gap-1">
-          <span className="text-xs font-medium">{q}</span>
-          <Textarea
-            className="min-h-16 text-sm"
-            value={drafts[q] || ""}
-            onChange={(e) => setDrafts((d) => ({ ...d, [q]: e.target.value }))}
-            placeholder="Your answer — exactly what should be typed into the form"
-          />
-        </label>
-      ))}
-      <div>
-        <Button type="button" size="sm" disabled={saving || !any || disabled} onClick={save}>Save answers</Button>
-      </div>
-    </div>
-  );
-}
-
-/** Applications per week, last eight: a growth glance without a chart library. */
-function Trend({ applications }) {
-  const weeks = useMemo(() => {
-    const buckets = Array.from({ length: 8 }, () => 0);
-    const now = Date.now();
-    for (const a of applications) {
-      if (!a.appliedAt) continue;
-      const age = now - Date.parse(a.appliedAt);
-      const w = Math.floor(age / (7 * 86400000));
-      if (w >= 0 && w < 8) buckets[7 - w]++;
-    }
-    return buckets;
-  }, [applications]);
-  const max = Math.max(1, ...weeks);
-  return (
-    <div className="mt-4 rounded-lg border bg-card p-4" aria-label="Applications per week, last eight weeks">
-      <p className="text-xs font-medium text-muted-foreground">Applications per week</p>
-      <div className="mt-3 flex h-16 items-end gap-1.5">
-        {weeks.map((n, i) => (
-          <div key={i} className="flex min-w-6 flex-1 flex-col items-center gap-1">
-            <span className="text-[10px] tabular text-muted-foreground">{n || ""}</span>
-            <div className={cn("w-full rounded-sm", n ? "bg-foreground/70" : "bg-border")} style={{ height: `${Math.max(3, (n / max) * 100)}%` }} />
-            <span className="text-[10px] text-muted-foreground">{i === 7 ? "now" : `-${7 - i}w`}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ApplicationRow({ item, disabled, onStatus, onDetail }) {
+function ApplicationRow({ item, disabled, onStatus }) {
   const info = statusInfo(item.status);
   const sent = !!item.appliedAt;
   const host = (() => {
@@ -485,63 +292,11 @@ function ApplicationRow({ item, disabled, onStatus, onDetail }) {
       <div className="flex items-center justify-between gap-3 md:flex-col md:items-end">
         <SelectMenu id={`status-${item.id}`} label={`Status for ${item.title || host}`} options={STATUS_OPTIONS}
           value={item.status} onChange={(v) => onStatus(item, v)} disabled={disabled} />
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="xs" className="h-7 text-xs" onClick={() => onDetail(item)}>
-            Details
-          </Button>
-          <span className="text-xs whitespace-nowrap text-muted-foreground" title={new Date(item.updatedAt).toLocaleString()}>
-            updated {relativeDate(item.updatedAt) || "just now"}
-          </span>
-        </div>
+        <span className="text-xs whitespace-nowrap text-muted-foreground" title={new Date(item.updatedAt).toLocaleString()}>
+          updated {relativeDate(item.updatedAt) || "just now"}
+        </span>
       </div>
     </li>
-  );
-}
-
-/** The four numbers worth seeing first, from the pipeline summary. */
-function OverviewCards({ summary }) {
-  if (!summary) return null;
-  const decided = (summary.submitted || 0) + (summary.oa || 0) + (summary.screening || 0) + (summary.interview || 0) + (summary.offer || 0) + (summary.rejected || 0);
-  const alive = decided - (summary.rejected || 0);
-  const cards = [
-    { label: "Total applications", value: summary.total ?? 0, cls: "" },
-    { label: "Needs your answer", value: summary.needs_review || 0, cls: summary.needs_review ? "text-[color-mix(in_oklch,var(--warning)_75%,var(--foreground))]" : "" },
-    { label: "In progress", value: alive, cls: "" },
-    { label: "Interviews & offers", value: (summary.interview || 0) + (summary.offer || 0), cls: (summary.offer || 0) ? "text-success" : "" },
-    { label: "Rejected", value: summary.rejected || 0, cls: "text-muted-foreground" },
-  ];
-  return (
-    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {cards.map((c) => (
-        <div key={c.label} className="rounded-lg border bg-card p-3">
-          <p className={cn("text-2xl font-semibold tabular", c.cls)}>{c.value}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{c.label}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** What the 15-minute runner has been doing lately, straight from GitHub Actions. */
-function RunnerFeed({ runs }) {
-  if (!runs?.length) return null;
-  const dot = (r) => (r.conclusion === "success" ? "bg-success" : r.conclusion ? "bg-destructive" : "bg-warning animate-pulse");
-  const label = (r) => (r.conclusion === "success" ? "finished" : r.conclusion || "running…");
-  return (
-    <div className="mt-4 rounded-lg border bg-card p-4" aria-label="Auto-apply runner activity">
-      <p className="text-xs font-medium text-muted-foreground">Auto-apply runner — last {runs.length} runs</p>
-      <ul className="mt-2 space-y-1.5">
-        {runs.map((r) => (
-          <li key={r.id} className="flex items-center gap-2 text-sm">
-            <span className={cn("block size-2 shrink-0 rounded-full", dot(r))} aria-hidden="true" />
-            <a href={r.url} target="_blank" rel="noopener noreferrer" className="truncate underline-offset-4 hover:underline">
-              run #{r.id}
-            </a>
-            <span className="text-muted-foreground">{label(r)} · {relativeDate(r.createdAt) || "just now"}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 
@@ -550,7 +305,6 @@ export default function Applied() {
   const [state, setState] = useState({ status: "loading", applications: [], summary: null, error: null, signedOut: false });
   const [busy, setBusy] = useState(null);
   const [filter, setFilter] = useState({ kind: "focus" }); // focus | oa_interview | all | stage | rejectedAt
-  const [detail, setDetail] = useState(null); // the application the Details dialog shows
   const [addOpen, setAddOpen] = useState(false);
   const [draft, setDraft] = useState({ url: "", title: "", company: "", status: "submitted" });
 
@@ -576,16 +330,6 @@ export default function Applied() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load(); }, [load, account?.id]);
-
-  // The runner's recent runs: what the 15-minute machine has been doing lately.
-  const loadRuns = useCallback(async () => {
-    try {
-      const r = await fetch("api/scrape", { cache: "no-store" });
-      const body = await r.json().catch(() => null);
-      if (body?.applyRuns) setApplyRuns(body.applyRuns);
-    } catch { /* the feed is a glance, not a need */ }
-  }, []);
-  useEffect(() => { loadRuns(); }, []);
 
   const onStatus = async (item, status) => {
     if (status === item.status) return;
@@ -709,11 +453,11 @@ export default function Applied() {
                 <EmptyMedia variant="icon"><LogInIcon aria-hidden="true" /></EmptyMedia>
                 <EmptyTitle>Sign in to view your pipeline</EmptyTitle>
                 <EmptyDescription>
-                  Sign in with Google to see applications submitted by you or the 15-minute auto-apply runner, along with OAs, interviews, and stage metrics.
+                  Sign in to see applications submitted by you or the 15-minute auto-apply runner, along with OAs, interviews, and stage metrics.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
-                <Button type="button" onClick={openSignIn}><LogInIcon aria-hidden="true" />Sign in with Google</Button>
+                <Button type="button" onClick={openSignIn}><LogInIcon aria-hidden="true" />Sign in</Button>
               </EmptyContent>
             </Empty>
           )}
@@ -730,36 +474,6 @@ export default function Applied() {
           {state.status === "ready" && (
             <>
               <PipelineChart summary={s} filter={filter} onFilter={setFilter} />
-              <OverviewCards summary={s} />
-              <Trend applications={state.applications} />
-              <RunnerFeed runs={applyRuns} />
-
-              {/* The queue that blocks the bot: questions it would not guess. Answered
-                  here, they reach the next 15-minute run through the database. */}
-              {state.applications.some((a) => a.status === "needs_review" && a.questions?.length) && (
-                <Card className="mt-5 border-warning/40">
-                  <CardContent className="grid gap-4 p-4">
-                    <div>
-                      <h2 className="flex items-center gap-2 text-sm font-semibold">
-                        <CircleAlertIcon className="size-4 text-[color-mix(in_oklch,var(--warning)_75%,var(--foreground))]" aria-hidden="true" />
-                        Applications that need your answer
-                      </h2>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        The bot refuses to guess at these. Answer below and the next 15-minute run applies with your answers; you also get a bell and push notification each time one appears.
-                      </p>
-                    </div>
-                    {state.applications.filter((a) => a.status === "needs_review" && a.questions?.length).map((a) => (
-                      <div key={a.id} className="rounded-md border p-3">
-                        <p className="text-sm font-medium">
-                          {a.title || a.company || a.url}
-                          <span className="ml-2 text-xs font-normal text-muted-foreground">{a.company}</span>
-                        </p>
-                        <AnswerForm item={a} disabled={busy === a.id} onSaved={load} />
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
-              )}
 
               {s && s.total > 0 && (
                 <div className="mt-5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Focus filters">
@@ -786,7 +500,7 @@ export default function Applied() {
               {rows.length ? (
                 <ul className="mt-4 border-t">
                   {rows.map((item) => (
-                    <ApplicationRow key={keyFor(item.url) + item.updatedAt} item={item} disabled={busy === item.id} onStatus={onStatus} onDetail={setDetail} />
+                    <ApplicationRow key={keyFor(item.url) + item.updatedAt} item={item} disabled={busy === item.id} onStatus={onStatus} />
                   ))}
                 </ul>
               ) : (
@@ -813,7 +527,6 @@ export default function Applied() {
           )}
         </div>
       </div>
-      <ApplicationDetail item={detail} onClose={() => setDetail(null)} />
       <SiteFooter />
       <ResumeSignInDialog />
     </>
