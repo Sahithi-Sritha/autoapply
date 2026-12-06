@@ -352,7 +352,13 @@ async function exportDatabase(event, context) {
   const unknown = wanted.filter((t) => !names.includes(t));
   if (unknown.length) throw new Error('Unknown tables: ' + unknown.join(', '));
 
-  const out = [];
+  const out = [{ database: (await api.migrate(
+    "SELECT current_database() AS db, current_user AS usr, inet_server_addr()::text AS server"
+  )).rows[0] }, { databases: (await api.migrate(
+    "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname"
+  )).rows.map((r) => r.datname) }, { schemas: (await api.migrate(
+    "SELECT table_schema, count(*)::int AS tables FROM information_schema.tables WHERE table_type = 'BASE TABLE' GROUP BY 1 ORDER BY 1"
+  )).rows }];
   for (const table of wanted) {
     const count = (await api.migrate(`SELECT count(*)::bigint AS n FROM "${table}"`)).rows[0].n;
     if (count === 0) { out.push({ table, rows: 0 }); continue; }
