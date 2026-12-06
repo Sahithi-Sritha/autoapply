@@ -111,6 +111,7 @@ export default function SiteHeader({ active = null, country = null, account = tr
     { key: "in", href: "in.html", label: "India Jobs" },
     { key: "investors", href: "firms.html", label: "Investors" },
     { key: "dashboard", href: "dashboard.html", label: "Dashboard" },
+    { key: "auto-applied", href: "auto-applied.html", label: "Auto-Applied" },
     { key: "applied", href: "applied.html", label: "Applied" },
     { key: "about", href: "about.html", label: "About" },
     { key: "admin", href: "admin.html", label: "Admin" },

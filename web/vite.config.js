@@ -37,6 +37,7 @@ export default defineConfig({
         firms: page("firms.html"),
         applied: page("applied.html"),
         dashboard: page("dashboard.html"),
+        "auto-applied": page("auto-applied.html"),
         about: page("about.html"),
         admin: page("admin.html"),
         404: page("404.html"),
