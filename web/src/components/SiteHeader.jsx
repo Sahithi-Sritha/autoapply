@@ -32,7 +32,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { CONTAINER } from "@/lib/layout.js";
 import { COUNTRIES, chosenCountry } from "@/lib/country.js";
-import { AccountSlot, GoogleButton } from "./Account.jsx";
+import { AccountSlot, EmailSignIn } from "./Account.jsx";
 import { ApplySettingsDialog } from "./ApplySettings.jsx";
 import { NotificationsSlot } from "./Notifications.jsx";
 import { CountrySwitcher } from "./Country.jsx";
@@ -83,11 +83,8 @@ function MobileAccountSection() {
 
   if (enabled) {
     return (
-      <div className="mt-2 border-t pt-3">
-        <GoogleButton
-          className="flex w-full justify-center"
-          options={{ type: "standard", text: "signin_with", shape: "pill", size: "large", width: 240 }}
-        />
+      <div className="mt-2 border-t space-y-2 px-2 pt-3">
+        <EmailSignIn className="flex-col gap-2" />
       </div>
     );
   }
@@ -97,7 +94,7 @@ function MobileAccountSection() {
       <div className="mt-2 border-t pt-3">
         <SheetClose asChild>
           <Button type="button" variant="outline" className="h-11 w-full justify-start" onClick={openSignIn}>
-            <LogInIcon aria-hidden="true" />Sign in with Google
+            <LogInIcon aria-hidden="true" />Sign in
           </Button>
         </SheetClose>
       </div>

@@ -8,13 +8,13 @@
 // jobs) with the token, and the account's merged copy comes back. While signed in, each
 // change is copied to the account, and a page load pulls the account's copy.
 import { useSyncExternalStore } from "react";
+import { createClient } from "@supabase/supabase-js";
 import { seenStore } from "./seen.js";
 import { presets } from "./presets.js";
 import { saved, savedItems } from "./saved.js";
 import { adoptName, visitorId } from "./visitor.js";
 
 const API = "api";
-const GSI = "https://accounts.google.com/gsi/client";
 
 // { ready, enabled, account, signInOpen, signInReason, error, configError }
 let state = { ready: false, enabled: false, account: null, signInOpen: false, signInReason: "upload", error: "", configError: "" };
@@ -48,65 +48,58 @@ export async function call(path, init) {
 }
 export const json = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-// ---- Google Identity Services -------------------------------------------------
-let clientId = null;
-let gsi = null;
-function loadGsi() {
-  if (!gsi) {
-    gsi = new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = GSI;
-      s.async = true;
-      s.onload = () => {
-        if (!window.google?.accounts?.id) {
-          gsi = null;
-          reject(new Error("Google sign-in could not load."));
-          return;
-        }
-        window.google.accounts.id.initialize({
-          client_id: clientId,
-          callback: (r) => onCredential(r.credential),
-          ux_mode: "popup",
-          auto_select: false,
-          cancel_on_tap_outside: true,
-          itp_support: true,
-        });
-        resolve(window.google.accounts.id);
-      };
-      s.onerror = () => { gsi = null; reject(new Error("Google sign-in could not load.")); };
-      document.head.appendChild(s);
-    });
+// ---- Supabase Auth -------------------------------------------------------------
+// Sign-in is an email magic link through the project's Supabase Auth: no third-party
+// button, no OAuth client to maintain. The browser ends up holding a Supabase
+// session (in localStorage, refreshed by the library); its access token is posted
+// here once, the server checks it with Supabase and answers with the same
+// HttpOnly session cookie the Google flow used, so everything downstream of the
+// verification is unchanged.
+let sb = null; // the supabase client, created once the server's config arrives
+let exchanged = new Set(); // access tokens already posted to the server
+
+function client() {
+  return sb;
+}
+
+function makeClient(url, key) {
+  sb = createClient(url, key, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+  sb.auth.onAuthStateChange((event, session) => {
+    if (session?.access_token) exchangeSession(session);
+  });
+  return sb;
+}
+
+/** Ask Supabase to email a sign-in link. Resolves once the email is sent. */
+export async function signInWithEmail(email) {
+  const s = client();
+  if (!s) throw new Error("Sign-in is not available right now.");
+  const { error } = await s.auth.signInWithOtp({
+    email: email.trim(),
+    options: { emailRedirectTo: window.location.origin + window.location.pathname },
+  });
+  if (error) {
+    set({ error: error.message || "The sign-in email could not be sent." });
+    throw error;
   }
-  return gsi;
+  set({ error: "" });
 }
 
-const systemDark = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
-export const buttonTheme = () => ((document.documentElement.dataset.theme || (systemDark && systemDark.matches ? "dark" : "light")) === "dark" ? "outline_dark" : "outline");
-
-/** Subscribe to the theme Google's button should follow; returns an unsubscribe. */
-export function onButtonThemeChange(fn) {
-  const mo = new MutationObserver(fn);
-  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  systemDark && systemDark.addEventListener("change", fn);
-  return () => { mo.disconnect(); systemDark && systemDark.removeEventListener("change", fn); };
-}
-
-/** Draw Google's button into `el`. Resolves once drawn; rejects if GIS cannot load. */
-export async function renderGoogleButton(el, options) {
-  const id = await loadGsi();
-  if (!el.isConnected) return;
-  el.innerHTML = "";
-  id.renderButton(el, { theme: buttonTheme(), size: "large", text: "signin_with", shape: "rectangular", logo_alignment: "left", ...options });
-}
-
-// ---- signing in and out -------------------------------------------------------
-let signingIn = false;
-async function onCredential(credential) {
-  if (signingIn) return;
+/** Post the Supabase session's access token once; the server answers with the account cookie. */
+async function exchangeSession(session) {
+  const token = session.access_token;
+  if (!token || exchanged.has(token) || signingIn) return;
   signingIn = true;
   try {
-    const r = await call("/auth/google", json("POST", {
-      credential,
+    exchanged.add(token);
+    const r = await call("/auth/supabase", json("POST", {
+      token,
       visitor: visitorId(),
       seen: seenStore.all(),
       filters: presets.all(),
@@ -114,7 +107,9 @@ async function onCredential(credential) {
     }));
     applySync(r.sync);
     signedIn(r.account);
+    return r.account;
   } catch (err) {
+    exchanged.delete(token);
     set({ error: err.message || "Sign-in failed. Please try again." });
     dispatchEvent(new CustomEvent("auth-error", { detail: err.message }));
   } finally {
@@ -129,7 +124,7 @@ function signedIn(account) {
 
 export async function signOut() {
   try { await call("/auth/logout", json("POST", {})); } catch { /* the cookie is cleared either way */ }
-  try { if (window.google && window.google.accounts) window.google.accounts.id.disableAutoSelect(); } catch { /* fine */ }
+  try { await client()?.auth.signOut(); } catch { /* fine */ }
   set({ account: null });
 }
 
@@ -201,13 +196,22 @@ async function load() {
   let account = null;
   let configError = "";
   try {
-    clientId = (await call("/auth/config")).clientId;
-    if (clientId) account = (await call("/auth/me")).account;
+    const config = await call("/auth/config");
+    if (config.supabaseUrl && config.supabaseKey) {
+      makeClient(config.supabaseUrl, config.supabaseKey);
+      // A Supabase session left over from an earlier sign-in on this browser: turn it
+      // into a server account session again. Otherwise wait for the sign-in itself.
+      const { data } = await sb.auth.getSession();
+      // A session from an earlier sign-in turns into a server account session again;
+      // /auth/me only asks the server when the exchange did not already answer.
+      if (data?.session) account = (await exchangeSession(data.session)) || account;
+      if (!account) account = (await call("/auth/me")).account;
+    }
   } catch (err) {
     // A static host without /api/* routing returns 403/404/405 for /api/auth/config.
-    clientId = null;
+    sb = null;
     if (err?.status === 403 || err?.status === 404 || err?.status === 405 || err?.status >= 500) {
-      configError = `Sign-in API returned HTTP ${err.status}. Route /api/* to the Lambda Function URL on CloudFront (scripts/configure-cloudfront.sh) or use the local dev server.`;
+      configError = `Sign-in API returned HTTP ${err.status}. Serve the site and the API from one origin (aws/server.mjs) or use the local dev server.`;
     }
   }
   if (account) {
@@ -219,7 +223,7 @@ async function load() {
       if (sync.saved === null && savedItems().length) call("/sync/saved", json("PUT", { items: savedItems() })).catch(() => {});
     } catch { /* history sync is a convenience; the page works without it */ }
   }
-  set({ ready: true, enabled: !!clientId, configError });
+  set({ ready: true, enabled: !!sb, configError });
   signedIn(account);
   return account;
 }

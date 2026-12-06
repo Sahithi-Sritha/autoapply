@@ -316,14 +316,17 @@ async function releaseAction(event, context) {
   if (event.releaseAction === 'export') return exportDatabase(event, context);
   if (event.releaseAction === 'smoke') {
     await api.migrate('SELECT 1');
-    const google = await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(10000) });
-    if (!google.ok || !(await google.json()).keys?.length) throw new Error('Google key fetch failed.');
+    // Supabase Auth answers sign-in now; its project URL is the reachability check.
+    const auth = process.env.SUPABASE_URL
+      ? await fetch(`${process.env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/health`, { signal: AbortSignal.timeout(10000) })
+      : null;
+    if (auth && !auth.ok) throw new Error('Supabase Auth reachability failed.');
     // Original resume files: S3 must be reachable from inside the VPC (file-store.cjs).
     const files = process.env.RESUME_BUCKET ? require('./file-store.cjs').createFileStore() : null;
     if (files) await files.ping();
     const model = await fetch('https://api.typesafe.ai/v1/systemone', { signal: AbortSignal.timeout(10000) });
     if (model.status >= 500) throw new Error('Model API connectivity failed.');
-    return { ok: true, database: true, google: true, resumeFiles: files ? true : 'not configured', modelReachable: true, authConfigured: !!process.env.GOOGLE_CLIENT_ID, modelConfigured: !!jev.apiKeyFor(process.env) };
+    return { ok: true, database: true, supabaseAuth: auth ? true : 'not configured', resumeFiles: files ? true : 'not configured', modelReachable: true, authConfigured: !!(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY), modelConfigured: !!jev.apiKeyFor(process.env) };
   }
   throw new Error('Unknown release action.');
 }

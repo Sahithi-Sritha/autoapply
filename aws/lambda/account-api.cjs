@@ -2,7 +2,7 @@
 const { createStore, poolFromEnv } = require('./match-store.cjs');
 const { createAccountStore } = require('./account-store.cjs');
 const { createUsageStore, isUnlimited } = require('./usage-store.cjs');
-const { verifyGoogleIdToken } = require('./google-id.cjs');
+const { verifySupabaseToken } = require('./supabase-id.cjs');
 const { createFileStore, readUpload, keyFor } = require('./file-store.cjs');
 const { createStore: createApplyStore, poolFromEnv: poolFromEnvApply } = require('./apply-store.cjs');
 const tailor = require('../../shared/tailor');
@@ -122,12 +122,12 @@ function createAccountApi({ getDescription, env = process.env }) {
   async function handleAccountApi(req, route, query) {
     const m = req.method;
 
-    if (route === "/api/auth/config" && m === "GET") return [200, { clientId: env.GOOGLE_CLIENT_ID || null }];
+    if (route === "/api/auth/config" && m === "GET") return [200, { supabaseUrl: env.SUPABASE_URL || null, supabaseKey: env.SUPABASE_PUBLISHABLE_KEY || null }];
     if (route === "/api/push/vapid-key" && m === "GET") return [200, { publicKey: env.VAPID_PUBLIC_KEY || null }];
     if (route === "/api/auth/me" && m === "GET") return [200, { account: await accountStore().fromSession(sessionToken(req)) }];
-    if (route === "/api/auth/google" && m === "POST") {
+    if (route === "/api/auth/supabase" && m === "POST") {
       const b = await readBody(req);
-      const claims = await verifyGoogleIdToken(b?.credential, env.GOOGLE_CLIENT_ID);
+      const claims = await verifySupabaseToken(b?.token, env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY);
       const r = await accountStore().signIn(claims, b?.visitor, { seen: b?.seen, filters: b?.filters, saved: b?.saved });
       const { token, maxAge, ...out } = r;
       return [200, out, { "set-cookie": sessionCookie(req, token, maxAge) }];

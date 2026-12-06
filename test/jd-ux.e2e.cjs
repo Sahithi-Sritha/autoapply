@@ -780,33 +780,37 @@ async function main(){
     assert.equal(await sheet.isVisible(),false,'the next Back returns to All jobs, without reopening a description');
     assert.equal(postCalls,navigationPosts,'history navigation never starts a paid analysis');
     await mobile.close();
-    // Exercise the upload sign-in continuation with a fixture Google button/token.
-    // No Google account, real credential or external authentication request is used.
+    // Exercise the upload sign-in continuation with a fixture Supabase project.
+    // No real email is sent and no external authentication request is used: the OTP
+    // endpoint is stubbed, and the session the magic link would deliver is put into
+    // localStorage the way supabase-js stores it, then a reload exercises the
+    // exchange that turns it into the server's account session.
     mode='signed-out';
     const signInPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     let signInAttempts=0;
     await signInPage.route('**/*',async route=>{
       const url=route.request().url();
-      if(url===base+'/api/auth/config')return route.fulfill({json:{clientId:'fixture-client'}});
-      if(url===base+'/api/auth/google') {
+      if(url===base+'/api/auth/config')return route.fulfill({json:{supabaseUrl:'https://fixture.supabase.co',supabaseKey:'fixture-key'}});
+      if(url===base+'/api/auth/supabase') {
         signInAttempts++;
-        if(signInAttempts===1)return route.fulfill({status:503,json:{error:'Sign-in temporarily unavailable. Please try again.'}});
         mode='no-resume';return route.fulfill({json:{account:{id:'fixture',name:'Test user'},sync:{}}});
       }
-      if(url==='https://accounts.google.com/gsi/client')return route.fulfill({contentType:'text/javascript',body:`window.google={accounts:{id:{initialize(options){window.fixtureCredential=options.callback},renderButton(host){const button=document.createElement('button');button.type='button';button.textContent='Continue with Google';button.onclick=()=>window.fixtureCredential({credential:'fixture-token'});host.replaceChildren(button)},disableAutoSelect(){}}}};`});
+      if(url==='https://fixture.supabase.co/auth/v1/otp')return route.fulfill({json:{}});
       return url.startsWith(base)?route.continue():route.abort();
     });
     await signInPage.goto(base);await signInPage.locator('#detail-title').waitFor();
     const uploadAction=()=>signInPage.getByRole('button',{name:'Upload resume',exact:true});
     await uploadAction().click();
     const uploadSignIn=signInPage.getByRole('dialog',{name:'Sign in to upload your resume',exact:true});
-    await uploadSignIn.getByRole('button',{name:'Continue with Google',exact:true}).click();
-    await uploadSignIn.getByText('Sign-in temporarily unavailable. Please try again.',{exact:true}).waitFor();
-    await uploadSignIn.getByRole('button',{name:'Continue with Google',exact:true}).click();
-    await uploadSignIn.waitFor({state:'hidden'});
+    await uploadSignIn.getByLabel('Email address').fill('test@example.com');
+    await uploadSignIn.getByRole('button',{name:'Send sign-in link',exact:true}).click();
+    await uploadSignIn.getByText('Check test@example.com for a sign-in link',{exact:false}).waitFor();
+    await signInPage.evaluate(()=>{localStorage.setItem('sb-fixture-auth-token',JSON.stringify({access_token:'fixture-token',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600,user:{id:'fixture-user',email:'test@example.com',user_metadata:{}}}));});
+    await signInPage.goto(base);await signInPage.locator('#detail-title').waitFor();
+    await signInPage.getByRole('button',{name:'Account: test@example.com',exact:true}).waitFor();
     const chooser=signInPage.waitForEvent('filechooser');
     await uploadAction().click();await chooser;
-    assert.equal(signInAttempts,2,'sign-in can be retried and then unlocks the real upload action');
+    assert.equal(signInAttempts,1,'the returned session turns into the account session once');
     await signInPage.close();mode='normal';
     // Filter categories live in the controls; selection labels also survive reload.
     // The redesign draws each filter as a shadcn faceted button: the trigger shows the

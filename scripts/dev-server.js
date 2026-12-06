@@ -37,7 +37,7 @@ const ROOT = path.join(__dirname, "..");
 
 // The matching settings, read from .env when it exists. Only these: .env also carries
 // a PORT for other tooling, and loading the whole file would move this server.
-const MATCH_ENV = ["GOOGLE_CLIENT_ID", "TYPESAFE_API_KEY", "MATCH_HOURLY_BUDGET", "MATCH_DAILY_LIMIT", "MATCH_FEEDBACK_BONUS", "MATCH_FEEDBACK_UNLOCKS", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSL", "AI_PROVIDER", "GEMINI_API_KEY", "GEMINI_MODEL"];
+const MATCH_ENV = ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "TYPESAFE_API_KEY", "MATCH_HOURLY_BUDGET", "MATCH_DAILY_LIMIT", "MATCH_FEEDBACK_BONUS", "MATCH_FEEDBACK_UNLOCKS", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSL", "AI_PROVIDER", "GEMINI_API_KEY", "GEMINI_MODEL"];
 try {
   for (const line of fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/)) {
     const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
@@ -166,7 +166,7 @@ const trimJson = (p) => p.replace(/\.json$/, "");
 // ---- accounts, sync, resumes and matching ------------------------------------------
 //   GET    /api/auth/config                     { clientId } — null when sign-in is off
 //   GET    /api/auth/me                         { account } — null when signed out
-//   POST   /api/auth/google { credential, visitor, seen, filters }
+//   POST   /api/auth/supabase { token, visitor, seen, filters }
 //   POST   /api/auth/logout
 //   GET    /api/sync                            { seen, filters } for the account
 //   POST   /api/sync/seen { seen: { job_id: ts } }

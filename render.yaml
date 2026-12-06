@@ -44,8 +44,12 @@ services:
         sync: false
       - key: PGDATABASE
         sync: false
-      # Sign-in with Google.
-      - key: GOOGLE_CLIENT_ID
+      # Sign-in with Supabase Auth (email magic links; other providers can be added
+      # in the Supabase dashboard without code). Both values come from the project's
+      # API settings: the URL and the publishable key.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
         sync: false
       # Resume matching (Typesafe / Gemini).
       - key: TYPESAFE_API_KEY

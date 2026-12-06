@@ -1,12 +1,13 @@
-// Google's sign-in button, the account menu in the header, and the popup that asks for
-// sign-in before a resume upload.
+// The sign-in dialog: an email magic link through Supabase, the account menu in the
+// header, and the popup that asks for sign-in before a resume upload.
 import { useEffect, useRef, useState } from "react";
-import { FileCheck2Icon, LogInIcon, LogOutIcon, Settings2Icon, XIcon } from "lucide-react";
+import { FileCheck2Icon, LogInIcon, LogOutIcon, MailIcon, Settings2Icon, XIcon } from "lucide-react";
 import { cn } from "cn";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,40 +16,78 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { closeResumeSignIn, onButtonThemeChange, openSignIn, renderGoogleButton, signOut, useAuth } from "../lib/auth.js";
+import { closeResumeSignIn, openSignIn, signInWithEmail, signOut, useAuth } from "../lib/auth.js";
 import { Tip } from "./HeaderExtras.jsx";
 import { ApplySettingsDialog } from "./ApplySettings.jsx";
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /**
- * Google's own button, drawn by GIS into a host element and redrawn when the theme changes.
- * `quiet`: when GIS cannot load (a blocker, a strict browser), draw nothing rather than
- * the reason. The header has no room for a sentence, and the sign-in popup, which
- * isn't quiet, says why at the moment it matters.
+ * The email form: type the address, Supabase mails a sign-in link, clicking it
+ * returns to this page signed in. The header uses the compact one-row variant.
  */
-export function GoogleButton({ className = "", options, id, quiet = false, fallback = null }) {
-  const host = useRef(null);
+export function EmailSignIn({ className = "", compact = false, quiet = false, fallback = null }) {
   const { enabled, configError } = useAuth();
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
-  const key = JSON.stringify(options || {});
-
-  useEffect(() => {
-    if (!enabled || !host.current) return;
-    const el = host.current;
-    const draw = () => renderGoogleButton(el, options).then(() => setFailed(""), (err) => setFailed(err.message));
-    draw();
-    return onButtonThemeChange(draw);
-  }, [enabled, key]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // GSI's iframe uses a light canvas even for its dark button. Keeping the embedding
-  // scheme light stops its transparent margins painting a white rectangle in dark mode.
-  const cls = cn(className, "google-signin scheme-only-light");
   const off = "auth-off text-sm text-muted-foreground";
+
   if (!enabled) {
     if (quiet) return fallback;
-    return <div className={cls} id={id}><p className={off}>{configError || "Sign-in isn't set up on this server yet."}</p></div>;
+    return <div className={className}><p className={off}>{configError || "Sign-in isn't set up on this server yet."}</p></div>;
   }
-  if (failed) return quiet ? fallback : <div className={cls} id={id}><p className={off}>{failed}</p></div>;
-  return <div ref={host} className={cls} id={id}></div>;
+
+  const send = async (e) => {
+    e?.preventDefault();
+    if (!EMAIL_RE.test(email.trim()) || busy) return;
+    setBusy(true);
+    setFailed("");
+    try {
+      await signInWithEmail(email);
+      setSent(true);
+    } catch (err) {
+      setFailed(err.message || "The sign-in email could not be sent.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (sent) {
+    return (
+      <div className={cn(className, "flex flex-col gap-2")}>
+        <p className="text-sm leading-relaxed text-foreground">
+          Check <span className="font-medium">{email.trim()}</span> for a sign-in link and click it. This tab turns signed-in
+          on its own when you come back.
+        </p>
+        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setSent(false)}>
+          Use a different email
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <form className={cn(className, "flex gap-2", compact ? "items-center" : "flex-col sm:flex-row")} onSubmit={send}>
+      <Input
+        type="email"
+        name="email"
+        className="flex-1"
+        placeholder="you@example.com"
+        autoComplete="email"
+        required
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        aria-label="Email address"
+      />
+      <Button type="submit" size={compact ? "sm" : "default"} className="gap-1.5 whitespace-nowrap" disabled={busy || !EMAIL_RE.test(email.trim())}>
+        <MailIcon aria-hidden="true" className="size-4" />
+        {busy ? "Sending…" : "Send sign-in link"}
+      </Button>
+      {failed ? <p className={cn(off, compact ? "hidden" : "")} role="alert">{failed}</p> : null}
+    </form>
+  );
 }
 
 /** The signed-in face: the account's picture, or its initial when there is none or it will not load. */
@@ -63,17 +102,15 @@ function Face({ account, className }) {
 }
 
 /**
- * The header's #account-slot. Signed out: a labelled "Sign in with Google" button from
- * md up, the round icon below that (a phone row has no room for the words, and the icon
- * still carries an accessible name). Signed in: the face, opening a menu with the
- * account, Applied jobs and Sign out. Without sign-in on this server (a static host),
- * or when Google's script cannot load, nothing.
+ * The header's #account-slot. Signed out: a "Sign in" button that opens the dialog
+ * with the email form. Signed in: the face, opening a menu with the account, Applied
+ * jobs and Sign out. Without sign-in on this server (a static host), nothing.
  */
 export function AccountSlot() {
   const { enabled, account, configError } = useAuth();
   const fallbackBtn = (
     <Button type="button" variant="outline" size="sm" className="account-signin-fallback h-8 gap-1.5 px-2.5"
-      aria-label="Sign in with Google" onClick={openSignIn}>
+      aria-label="Sign in" onClick={openSignIn}>
       <LogInIcon aria-hidden="true" className="size-3.5" />
       <span className="hidden lg:inline">Sign in</span>
     </Button>
@@ -82,16 +119,11 @@ export function AccountSlot() {
   let body = null;
   if (enabled && !account) {
     body = (
-      <>
-        {/* Two drawings of the same GIS button: the words where there is room for them,
-            the icon-only one under lg. If GIS fails or is blocked, fall back to a Sign in
-            button that opens the dialog with status/retry. */}
-        <GoogleButton quiet fallback={fallbackBtn} className="account-signin hidden lg:flex lg:items-center"
-          id="account-signin" options={{ type: "standard", text: "signin_with", shape: "pill", size: "medium" }} />
-        <GoogleButton quiet fallback={<span className="lg:hidden">{fallbackBtn}</span>}
-          className="account-signin-icon flex min-h-8 min-w-8 items-center justify-center lg:hidden"
-          id="account-signin-icon" options={{ type: "icon", shape: "circle", size: "medium" }} />
-      </>
+      <Button type="button" variant="outline" size="sm" className="account-signin h-8 gap-1.5 px-2.5"
+        aria-label="Sign in" onClick={openSignIn}>
+        <LogInIcon aria-hidden="true" className="size-3.5" />
+        <span className="hidden lg:inline">Sign in</span>
+      </Button>
     );
   } else if (!enabled && configError && !account) {
     body = fallbackBtn;
@@ -180,15 +212,15 @@ export function ResumeSignInDialog() {
         </Button>
         <DialogHeader>
           <DialogTitle id="resume-signin-title" className="pr-8 text-lg font-semibold">
-            {forAccount ? "Sign in with Google" : "Sign in to upload your resume"}
+            {forAccount ? "Sign in" : "Sign in to upload your resume"}
           </DialogTitle>
           <p id="resume-signin-description" className="text-sm leading-relaxed text-muted-foreground">
             {forAccount
-              ? "Sign in with Google to sync your saved jobs, filters, resumes, and auto-apply settings."
-              : "Sign in with Google to save your resume and analyze how it matches this job."}
+              ? "Sign in to sync your saved jobs, filters, resumes, and auto-apply settings. We email you a link; clicking it signs you in."
+              : "Sign in to save your resume and analyze how it matches this job. We email you a link; clicking it signs you in."}
           </p>
         </DialogHeader>
-        <GoogleButton className="match-signin min-h-10" options={{ size: "large", text: "continue_with" }} />
+        <EmailSignIn className="match-signin" />
         <Alert variant="destructive" className="resume-signin-error" role="alert" hidden={!error}>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
