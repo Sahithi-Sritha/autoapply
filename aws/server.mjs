@@ -57,8 +57,19 @@ const DATA_ORIGIN = (process.env.DATA_ORIGIN || "").replace(/\/$/, "");
 // from itself, each response triggering the same route again — an unbounded
 // recursion that pinned the instance with sockets and hung every data request
 // while healthz still answered. Comparing hosts makes that configuration fail
-// loudly and fall through to the local files instead.
-const DATA_ORIGIN_HOST = DATA_ORIGIN ? new URL(DATA_ORIGIN).host : "";
+// loudly and fall through to the local files instead. A value without a scheme
+// ("d123.cloudfront.net") is read as https, and a value that still does not
+// parse logs loudly and disables the proxy rather than killing the boot.
+let DATA_ORIGIN_HOST = "";
+if (DATA_ORIGIN) {
+  const candidate = DATA_ORIGIN.includes("://") ? DATA_ORIGIN : `https://${DATA_ORIGIN}`;
+  try {
+    DATA_ORIGIN_HOST = new URL(candidate).host;
+    if (candidate !== DATA_ORIGIN) console.error(`DATA_ORIGIN had no scheme; reading it as ${candidate}`);
+  } catch {
+    console.error(`DATA_ORIGIN (${DATA_ORIGIN}) is not a valid URL — the data proxy is OFF until it is fixed.`);
+  }
+}
 const DATA_FALLBACK_DIR = process.env.DATA_FALLBACK_DIR || path.join(ROOT, "dist", "api");
 const DATA_SAFE_RE = /^\/api\/[a-z0-9][a-z0-9\/-]*\.json$/;
 // Small files are cached in-process; big ones stream straight through. Buffering
@@ -102,8 +113,8 @@ async function serveData(res, url, host) {
     return res.end(hit.body);
   }
 
-  if (DATA_ORIGIN) {
-    const upstream = await fetch(DATA_ORIGIN + key, { signal: AbortSignal.timeout(30000) });
+  if (DATA_ORIGIN_HOST) {
+    const upstream = await fetch((DATA_ORIGIN.includes("://") ? DATA_ORIGIN : `https://${DATA_ORIGIN}`) + key, { signal: AbortSignal.timeout(30000) });
     if (!upstream.ok || !upstream.body) return notFound(res);
     const headers = {
       "content-type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
