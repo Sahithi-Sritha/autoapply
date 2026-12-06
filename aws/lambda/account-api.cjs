@@ -445,8 +445,12 @@ function createAccountApi({ getDescription, env = process.env }) {
   async function isOwnerSession(req) {
     try {
       const account = await accountStore().fromSession(sessionToken(req));
-      return !!(account && account.is_admin);
-    } catch { return false; }
+      // fromSession returns the mapped account (isAdmin), not the raw row.
+      return !!(account && account.isAdmin);
+    } catch (err) {
+      console.error("isOwnerSession:", err.name, err.message);
+      return false;
+    }
   }
 
   return { handle: handleAccountApi, isOwnerSession, migrate: (sql) => db().query(sql), close: () => pool?.end() };
