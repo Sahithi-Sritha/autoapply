@@ -162,7 +162,9 @@ test('AWS Lambda handles auto-apply, scrape, applied, and CORS preflight for Clo
       headers: { 'content-type': 'application/json' },
       body: '{}',
     });
-    assert.equal(answers.statusCode, 501);
+    // Answers belong to the owner: unauthenticated writes are refused, not farmed
+    // out to a local checkout any more.
+    assert.equal(answers.statusCode, 401);
 
     const applied = await handler({
       rawPath: '/api/applied',
