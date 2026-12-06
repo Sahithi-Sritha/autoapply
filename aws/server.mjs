@@ -43,13 +43,13 @@ try {
   }
 } catch { /* no .env — production brings its own env */ }
 
-const ACCOUNT_RE = /^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor|scrape|apply|applied|push|telegram|targeting|links)(\/|$)/;
+const ACCOUNT_RE = /^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor|scrape|apply|applied|push|telegram|targeting|links|queue|applications)(\/|$)/;
 const ANALYTICS = new Set(["/click", "/filter", "/like", "/feedback", "/stats", "/counts"]);
 
 // Friendly page routes: /pipeline serves the tracker, /audit the transparency
 // report, and the retired paths redirect so old links and bookmarks keep working.
 const PAGE_ROUTES = {
-  "/home-feed": "dashboard.html",
+  "/home-feed": "home-feed.html",
   "/pipeline": "applied.html",
   "/audit": "auto-applied.html",
   "/targeting": "targeting.html",

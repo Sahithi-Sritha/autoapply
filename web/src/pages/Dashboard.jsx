@@ -153,7 +153,7 @@ export function ApplicationDetail({ item, onClose }) {
 /** The answer box for one waiting application: typed here, saved to the database,
  *  merged into the bot's knowledge at the start of its next 15-minute run. */
 /** Exported for the Targeting page's Links tab: the same save path as Home Feed. */
-export function AnswerForm({ item, disabled, onSaved }) {
+export function AnswerForm({ item, disabled, onSaved, saveLabel = "Save answers" }) {
   const [drafts, setDrafts] = useState({});
   const [saving, setSaving] = useState(false);
   const questions = (item.questions || []).filter(Boolean);
@@ -167,7 +167,9 @@ export function AnswerForm({ item, disabled, onSaved }) {
       const r = await fetch("api/apply/answers", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ answers }),
+        // With the application id the backend marks it 'ready': the next 15-minute
+        // run re-applies with the new answers instead of leaving it parked.
+        body: JSON.stringify({ answers, ...(item.id ? { applicationId: item.id } : {}) }),
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) { toast.error(body.error || `Could not save the answers (${r.status}).`); return; }
@@ -195,7 +197,7 @@ export function AnswerForm({ item, disabled, onSaved }) {
         </label>
       ))}
       <div>
-        <Button type="button" size="sm" disabled={saving || !any || disabled} onClick={save}>Save answers</Button>
+        <Button type="button" size="sm" disabled={saving || !any || disabled} onClick={save}>{saveLabel}</Button>
       </div>
     </div>
   );

@@ -58,6 +58,36 @@ async function fetchTargeting(env = process.env) {
   return Targeting.normalizeTargeting(body?.targeting);
 }
 
+async function fetchSavedAnswers(env = process.env) {
+  const res = await fetch(`${apiBase(env)}/api/apply/answers`, {
+    headers: { "x-admin-key": env.SCRAPE_ADMIN_KEY || "" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = await res.json();
+  return body?.answers || [];
+}
+
+/** Merge the repo qa.yaml with the site's saved answers via merge-answers.py
+ *  (python keeps the YAML handling; the runner has no yaml js package).
+ *  Returns the merged file path, or null when there is nothing to add. */
+function mergeQa(siteAnswers, env = process.env) {
+  if (!siteAnswers.length) return null;
+  const inFile = path.join(os.tmpdir(), `site-answers-${process.pid}.json`);
+  const outFile = path.join(os.tmpdir(), `qa-merged-${process.pid}.yaml`);
+  fs.writeFileSync(inFile, JSON.stringify(siteAnswers));
+  try {
+    execFileSync(env.APPLY_PYTHON || "python3", [path.join(__dirname, "merge-answers.py"), outFile], {
+      cwd: __dirname,
+      input: fs.readFileSync(inFile),
+      timeout: 30000,
+    });
+    return fs.existsSync(outFile) ? outFile : null;
+  } finally {
+    try { fs.unlinkSync(inFile); } catch { /* ignore */ }
+  }
+}
+
 async function fetchQueuedLinks(env = process.env) {
   const res = await fetch(`${apiBase(env)}/api/links/queued`, {
     headers: { "x-admin-key": env.SCRAPE_ADMIN_KEY || "" },
@@ -95,6 +125,7 @@ function runApplyOne(job, resumeFile, python = process.env.APPLY_PYTHON || "pyth
       APPLY_JOB_TITLE: String(job.title || "").slice(0, 300),
       APPLY_JOB_COMPANY: String(job.company_name || "").slice(0, 200),
       ...(resumeFile ? { APPLY_RESUME_FILE: resumeFile } : {}),
+      ...(process.env.APPLY_QA_PATH ? { APPLY_QA_PATH: process.env.APPLY_QA_PATH } : {}),
     },
     timeout: 180000,
   });
@@ -233,6 +264,24 @@ async function main() {
     let targeting = null;
     try { targeting = await fetchTargeting(); } catch (err) { console.warn(`[warn] targeting unavailable, running unfiltered: ${err.message}`); }
 
+    // The question bank: the repo's qa.yaml plus every answer saved on the site
+    // (the Targeting page and the queue write to the same store). apply-one.py
+    // reads it through APPLY_QA_PATH, so the bot types what the owner saved.
+    try {
+      const answers = await fetchSavedAnswers();
+      const siteAnswers = [
+        ...(targeting?.savedAnswers || []).map((x) => ({ question: x.questionPattern, answer: x.answer })),
+        ...answers,
+      ];
+      const merged = mergeQa(siteAnswers);
+      if (merged) {
+        process.env.APPLY_QA_PATH = merged;
+        console.log("[answers] merged the site's saved answers into the question bank");
+      }
+    } catch (err) {
+      console.warn(`[warn] saved answers unavailable, using repo qa.yaml only: ${err.message}`);
+    }
+
     for (const job of data.candidates || []) {
       if (data.mode !== "single" && (submitted >= data.maxApps || scored >= MAX_SCORE_PER_RUN)) break;
       // The pre-score gate: drops a posting before any paid scoring call.
@@ -298,7 +347,43 @@ async function main() {
         }
       }
     }
-    console.log(`Smart auto-apply finished: ${submitted} submitted, ${scored} evaluated, ${dropped} filtered by targeting, ${linksDone} manual links processed.`);
+    // Applications the owner unblocked since the last run: they carry 'ready' now,
+    // so re-apply with the answers in place. One outcome flips the row off 'ready'.
+    let retried = 0;
+    try {
+      const res = await fetch(`${apiBase()}/api/queue/ready`, {
+        headers: { "x-admin-key": process.env.SCRAPE_ADMIN_KEY || "" },
+        signal: AbortSignal.timeout(15000),
+      });
+      const ready = res.ok ? (await res.json()).ready || [] : [];
+      for (const app of ready) {
+        try {
+          const outcome = await processCandidate({
+            job: { id: app.jobId || null, url: app.url, title: app.title || "", company_name: app.company || "", html: "" },
+            mode: "single",
+            source: app.source === "manual-link" ? "manual-link" : "scraped",
+            resumeText: data.resumeText,
+            minScore: data.minScore || 80,
+          });
+          retried++;
+          console.log(`[re-apply:${outcome.action}] ${app.company || ""} - ${app.url}`);
+          if (outcome.action === "skipped") {
+            // Scoring no longer clears the bar: park it back in the queue rather
+            // than retrying every 15 minutes.
+            await fetch(`${apiBase()}/api/applied`, {
+              method: "POST",
+              headers: { "x-admin-key": process.env.SCRAPE_ADMIN_KEY || "", "content-type": "application/json" },
+              body: JSON.stringify({ id: app.id, url: app.url, jobId: app.jobId, status: "needs_review" }),
+            }).catch(() => {});
+          }
+        } catch (err) {
+          console.error(`[error] re-apply ${app.url}: ${err.message}`);
+        }
+      }
+    } catch (err) {
+      console.warn(`[warn] ready queue unavailable: ${err.message}`);
+    }
+    console.log(`Smart auto-apply finished: ${submitted} submitted, ${scored} evaluated, ${dropped} filtered by targeting, ${linksDone} manual links processed, ${retried} unblocked re-applied.`);
   } finally {
     try { fs.unlinkSync(tmpPayload); } catch { /* ignore */ }
   }

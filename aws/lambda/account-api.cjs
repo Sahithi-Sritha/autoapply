@@ -262,7 +262,13 @@ function createAccountApi({ getDescription, env = process.env, dispatchWorkflow 
       if (m !== "POST") return [405, { error: "Use GET or POST." }, { allow: "GET, POST" }];
       const b = await readBody(req);
       const saved = await applyStore().putAnswers(b?.answers);
-      return [200, { ok: true, saved: saved.saved }];
+      // An application id means "this answer unblocks that application": mark it
+      // ready so the next 15-minute run applies with the new answer.
+      if (b?.applicationId) {
+        await applyStore().markApplicationReady(sessionAccount ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0], b.applicationId)
+          .catch(() => {});
+      }
+      return [200, { ok: true, saved: saved.saved, markedReady: !!b?.applicationId }];
     }
 
     // ---- targeting: the owner's standing rules for the runner (shared/targeting.js) ----
@@ -330,6 +336,35 @@ function createAccountApi({ getDescription, env = process.env, dispatchWorkflow 
         return [200, await applyStore().deleteLink(accountId, id)];
       }
       return [405, { error: "Use GET, POST or DELETE." }, { allow: "GET, POST, DELETE" }];
+    }
+
+    // ---- home feed: the triage queue (applications blocked on an answer) --------
+    if (route === "/api/queue" && m === "GET") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
+      const accountId = sessionAccount ? sessionAccount.id : await applyStore().resolveRunnerAccountId();
+      const list = await applyStore().listApplications(accountId);
+      const queue = list.filter((a) => a.status === "needs_review" && a.questions?.length);
+      return [200, { queue }];
+    }
+
+    // The runner's re-apply list: answered applications waiting for the next run.
+    if (route === "/api/queue/ready" && m === "GET") {
+      if (!isAdmin) throw httpError(401, "Admin key required.");
+      const list = await applyStore().listApplications(await applyStore().resolveRunnerAccountId());
+      const ready = list
+        .filter((a) => a.status === "ready")
+        .map((a) => ({ id: a.id, url: a.url, jobId: a.jobId, title: a.title, company: a.company, source: a.source }));
+      return [200, { ready }];
+    }
+
+    // Recent applications, for the home-feed strip. sort=recent is the only order.
+    if (route === "/api/applications" && m === "GET") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!sessionAccount) throw httpError(401, "Sign in with Google to view your applications.");
+      const limit = Number(query.get("limit")) || 10;
+      const list = await applyStore().listApplications(sessionAccount.id, { limit });
+      return [200, { applications: list }];
     }
 
     // Applications tracker: works both with a signed-in Google account and with admin key.

@@ -61,7 +61,9 @@ def main():
     # it replaces the static resume.pdf in the repo for this application only.
     if os.environ.get("APPLY_RESUME_FILE"):
         applicant["resume_path"] = os.environ["APPLY_RESUME_FILE"]
-    qa = load_qa(os.path.join(HERE, "qa.yaml"))
+    # The caller may hand a merged question bank (repo qa.yaml + the site's saved
+    # answers); otherwise the repo file alone, as before.
+    qa = load_qa(os.environ.get("APPLY_QA_PATH") or os.path.join(HERE, "qa.yaml"))
     job = {
         "id": f"manual:{url}",
         "title": title or "(untitled posting)",

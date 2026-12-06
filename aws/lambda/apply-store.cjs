@@ -247,10 +247,10 @@ function createStore(pool) {
       return acc.rows[0]?.id || "owner";
     },
 
-    async listApplications(accountId) {
+    async listApplications(accountId, { limit = 500 } = {}) {
       const a = checkAccount(accountId);
       const { rows } = await q(
-        `SELECT * FROM applications WHERE account_id = $1 OR account_id = 'owner' ORDER BY updated_at DESC LIMIT 500`,
+        `SELECT * FROM applications WHERE account_id = $1 OR account_id = 'owner' ORDER BY updated_at DESC LIMIT ${Math.max(1, Math.min(500, Number(limit) || 500))}`,
         [a]
       );
       const mapped = rows.map((r) => ({
@@ -402,6 +402,19 @@ function createStore(pool) {
       const { rows } = await q(
         "SELECT l.id, l.account_id, l.url, l.company, l.role, l.note FROM manual_links l\n         JOIN accounts acc ON acc.id = l.account_id AND acc.is_admin\n         WHERE l.status = 'queued' ORDER BY l.added_at ASC LIMIT 20");
       return rows.map((r) => ({ id: r.id, accountId: r.account_id, url: r.url, company: r.company, role: r.role, note: r.note }));
+    },
+
+    /** An answered application leaves the queue and applies on the next run. */
+    async markApplicationReady(accountId, id) {
+      const a = checkAccount(accountId);
+      const { rows } = await q(
+        `UPDATE applications SET status = 'ready', updated_at = $3
+         WHERE id = $2 AND (account_id = $1 OR account_id = 'owner')
+         RETURNING id`,
+        [a, String(id || ""), Date.now()],
+      );
+      if (!rows.length) throw fail(404, "No such application.");
+      return { ok: true };
     },
 
     /** One row per distinct dropped posting; repeats are free. */

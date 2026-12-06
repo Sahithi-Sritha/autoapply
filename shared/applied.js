@@ -26,6 +26,7 @@
   // stage the rejection happened at).
   const STATUSES = [
     { id: "needs_review", label: "Needs your review", step: 0, tone: "attention", done: false },
+    { id: "ready", label: "Ready — applies next run", step: 0, tone: "open", done: false },
     { id: "submitted", label: "Applied", step: 1, tone: "open", done: false },
     { id: "oa", label: "Online assessment", step: 2, tone: "attention", done: false },
     { id: "screening", label: "Screening", step: 3, tone: "open", done: false },
@@ -128,6 +129,9 @@
     return {
       id: keyFor(url),
       url,
+      // Where the application came from: found by the runner, or a link the owner
+      // pasted. Anything unknown reads as scraped rather than inventing a kind.
+      source: input?.source === "manual-link" ? "manual-link" : "scraped",
       jobId: /^[a-z0-9][a-z0-9-]{0,63}_(ashby|greenhouse|lever|vc)_[a-z0-9-]{1,64}$/.test(input?.id || "") ? input.id : null,
       title: text(input?.title, 300),
       company: text(input?.company, 200),

@@ -664,7 +664,7 @@ function TargetingPage() {
               <Skeleton className="h-60 w-full rounded-xl" />
             </div>
           ) : (
-            <Tabs defaultValue="rules" className="mt-6">
+            <Tabs defaultValue={new URLSearchParams(window.location.search).get("tab") === "links" ? "links" : "rules"} className="mt-6">
               <TabsList>
                 <TabsTrigger value="rules">Rules</TabsTrigger>
                 <TabsTrigger value="links">Links</TabsTrigger>
