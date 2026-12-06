@@ -135,6 +135,12 @@ export default function Admin() {
           <p className="mt-3 text-base text-muted-foreground sm:text-lg">
             The listings are scraped twice daily on GitHub Actions. This page can also start a run right now, and shows how the recent ones went.
           </p>
+          <p className="mt-2 text-sm">
+            <a href="audit" className="inline-flex items-center gap-1 font-medium underline underline-offset-4">
+              Open Audit<ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+            </a>
+            <span className="text-muted-foreground"> for the run feed with per-run counts and data freshness.</span>
+          </p>
 
           <section className="mt-8 flex flex-wrap items-end gap-3">
             <div className="min-w-0 flex-1 basis-56">
@@ -155,8 +161,8 @@ export default function Admin() {
           {status?.data?.roles != null && (
             <p className="mt-4 text-sm text-muted-foreground">
               Published data: <span className="font-medium text-foreground">{status.data.roles.toLocaleString()} roles</span>
-              {status.data.companies ? <> at <span className="font-medium text-foreground">{status.data.companies.toLocaleString()} companies</span></> : null}
-              {status.data.scrapedAt ? <> , updated {relative(status.data.scrapedAt)}</> : null}.
+              {status.data.companies ? <> at <span className="font-medium text-foreground">{status.data.companies.toLocaleString()} companies</span></> : null}.
+              {/* Data freshness (last scrape / score / apply) lives on the Audit page. */}
             </p>
           )}
 

@@ -141,14 +141,20 @@ export default function SiteHeader({ active = null, country = null, account = tr
         </nav>
 
         <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
-          <Button asChild variant="ghost" size="icon-sm" aria-label="Admin settings" className="hidden lg:inline-flex">
-            <a href="admin.html"><Settings2Icon aria-hidden="true" /></a>
-          </Button>
           {counter ? <Counter className="mr-2 hidden xl:inline-flex" /> : null}
           <RefreshSite className="hidden lg:inline-flex" />
           <Feedback />
           <ThemeToggle />
-          {account ? <><NotificationsSlot /><AccountSlot /></> : null}
+          {account ? (
+            <>
+              <NotificationsSlot />
+              {/* Admin lives behind the gear, not in the nav: an operator page. */}
+              <Button asChild variant="ghost" size="icon-sm" aria-label="Admin settings">
+                <a href="admin"><Settings2Icon aria-hidden="true" /></a>
+              </Button>
+              <AccountSlot />
+            </>
+          ) : null}
           <Sheet>
             <SheetTrigger asChild>
               <Button type="button" variant="ghost" size="icon-sm" className="lg:hidden" aria-label="Menu">
