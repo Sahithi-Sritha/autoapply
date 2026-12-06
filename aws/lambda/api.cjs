@@ -340,7 +340,10 @@ async function exportDatabase(event, context) {
   const zlib = require('node:zlib');
   const bucket = process.env.RESUME_BUCKET;
   if (!bucket) throw new Error('RESUME_BUCKET is not set: nowhere to put the export.');
-  const s3 = new S3Client({ region: process.env.AWS_REGION || 'us-east-1', requestHandler: { connectionTimeout: 5000, requestTimeout: 30000 } });
+  // Dual-stack is not optional here: the Lambda reaches the internet over IPv6
+  // only (no NAT gateway), and S3's plain regional endpoint has no IPv6 address
+  // — the same reason file-store.cjs sets it.
+  const s3 = new S3Client({ region: process.env.AWS_REGION || 'us-east-1', useDualstackEndpoint: true, requestHandler: { connectionTimeout: 10000, requestTimeout: 30000 } });
 
   const names = (await api.migrate(
     "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
