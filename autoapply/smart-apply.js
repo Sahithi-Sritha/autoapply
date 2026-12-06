@@ -258,6 +258,8 @@ async function main() {
     let submitted = 0;
     let scored = 0;
     let dropped = 0;
+    let needsAnswer = 0;
+    const scrapedCount = (data.candidates || []).length;
 
     // The owner's standing rules, fetched fresh every run so dashboard changes apply
     // to the very next tick.
@@ -314,6 +316,7 @@ async function main() {
         });
         if (job.id) seen.add(job.id);
         if (outcome.action === "submitted") submitted++;
+        if (outcome.action === "needs_review") needsAnswer++;
         console.log(`[${outcome.action}] ${job.company_name || ""} - ${job.title || job.url} (match=${outcome.matchScore ?? "n/a"})`);
         if (outcome.recorded === false) console.error(`[record FAILED] see the line above — this outcome never reached the dashboard.`);
       } catch (err) {
@@ -340,6 +343,7 @@ async function main() {
           });
           linksDone++;
           if (outcome.action === "submitted") submitted++;
+          if (outcome.action === "needs_review") needsAnswer++;
           console.log(`[manual-link:${outcome.action}] ${link.company || ""} - ${link.url}`);
         } catch (err) {
           console.error(`[error] manual link ${link.url}: ${err.message}`);
@@ -384,6 +388,23 @@ async function main() {
       console.warn(`[warn] ready queue unavailable: ${err.message}`);
     }
     console.log(`Smart auto-apply finished: ${submitted} submitted, ${scored} evaluated, ${dropped} filtered by targeting, ${linksDone} manual links processed, ${retried} unblocked re-applied.`);
+
+    // Hand the Audit page this run's counts, keyed by the GitHub Actions run id
+    // so the run feed can join them onto the workflow runs it already shows.
+    try {
+      const res = await fetch(`${apiBase()}/api/runs`, {
+        method: "POST",
+        headers: { "x-admin-key": process.env.SCRAPE_ADMIN_KEY || "", "content-type": "application/json" },
+        body: JSON.stringify({
+          runId: process.env.GITHUB_RUN_ID || `local-${Date.now()}`,
+          counts: { scraped: scrapedCount, filtered: dropped, scored, applied: submitted, needsAnswer, links: linksDone, reapplied: retried },
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) console.error(`[record FAILED] run stats: HTTP ${res.status}`);
+    } catch (err) {
+      console.error(`[record FAILED] run stats: ${err.message}`);
+    }
   } finally {
     try { fs.unlinkSync(tmpPayload); } catch { /* ignore */ }
   }

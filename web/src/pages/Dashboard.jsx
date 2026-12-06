@@ -319,7 +319,6 @@ export default function Dashboard() {
   const [state, setState] = useState({ status: "loading", applications: [], summary: null, error: null });
   const [filter, setFilter] = useState({ kind: "all" }); // the chart bars filter the list
   const [detail, setDetail] = useState(null);
-  const [applyRuns, setApplyRuns] = useState([]);
 
   const load = useCallback(async () => {
     try {
@@ -340,7 +339,6 @@ export default function Dashboard() {
     try {
       const r = await fetch("api/scrape", { cache: "no-store" });
       const body = await r.json().catch(() => null);
-      if (body?.applyRuns) setApplyRuns(body.applyRuns);
     } catch { /* the feed is a glance, not a need */ }
   }, []);
   useEffect(() => { loadRuns(); }, []);
@@ -403,7 +401,6 @@ export default function Dashboard() {
               <OverviewCards summary={s} />
               <PipelineChart summary={s} filter={filter} onFilter={setFilter} />
               <Trend applications={state.applications} />
-              <RunnerFeed runs={applyRuns} />
 
               {waiting.length > 0 && (
                 <Card className="mt-5 border-warning/40">

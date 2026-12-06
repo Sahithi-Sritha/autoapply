@@ -338,6 +338,48 @@ function createAccountApi({ getDescription, env = process.env, dispatchWorkflow 
       return [405, { error: "Use GET, POST or DELETE." }, { allow: "GET, POST, DELETE" }];
     }
 
+    // ---- audit: per-run counts + the pre-score drop log -------------------------
+    if (route === "/api/runs" && m === "POST") {
+      if (!env.SCRAPE_ADMIN_KEY || !isAdmin) throw httpError(401, "Admin key required.");
+      const b = await readBody(req);
+      await applyStore().putRunStats(b?.runId || query.get("runId"), b?.counts);
+      return [200, { ok: true }];
+    }
+    if (route === "/api/runs" && m === "GET") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
+      const ownerId = (sessionAccount && sessionAccount.isAdmin) ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0];
+      const stats = await applyStore().listRunStats();
+      // Freshness: last apply straight from the applications, last scored run from
+      // the run stats. Last scrape comes with /api/scrape's data summary.
+      let lastApplyAt = null;
+      let lastScoreAt = null;
+      if (ownerId) {
+        const list = await applyStore().listApplications(ownerId, { limit: 500 });
+        for (const a of list) {
+          if (a.appliedAt && (!lastApplyAt || a.appliedAt > lastApplyAt)) lastApplyAt = a.appliedAt;
+          if (a.matchScore != null) {
+            const t = Date.parse(a.updatedAt);
+            if (!lastScoreAt || t > lastScoreAt) lastScoreAt = t;
+          }
+        }
+      }
+      const scoredRun = stats.find((r) => (r.counts.scored || 0) > 0);
+      return [200, { runs: stats, freshness: { lastApplyAt, lastScoreAt: lastScoreAt ? new Date(lastScoreAt).toISOString() : null, lastScoreRunAt: scoredRun ? new Date(scoredRun.at).toISOString() : null } } ];
+    }
+    if (route === "/api/targeting/drops" && m === "GET") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
+      const ownerId = (sessionAccount && sessionAccount.isAdmin) ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0];
+      if (!ownerId) return [200, { drops: [], total: 0 }];
+      const body = await applyStore().listDrops(ownerId, {
+        reason: query.get("reason") || "",
+        offset: Number(query.get("offset")) || 0,
+        limit: Number(query.get("limit")) || 20,
+      });
+      return [200, body];
+    }
+
     // ---- home feed: the triage queue (applications blocked on an answer) --------
     if (route === "/api/queue" && m === "GET") {
       const sessionAccount = await accountStore().fromSession(sessionToken(req));

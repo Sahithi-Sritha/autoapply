@@ -417,6 +417,44 @@ function createStore(pool) {
       return { ok: true };
     },
 
+    /** Per-run counts for the Audit page; one row per GitHub Actions run. */
+    async putRunStats(runId, counts) {
+      const id = String(runId || "").trim();
+      if (!id) throw fail(400, "A run id is required.");
+      const clean = {};
+      for (const k of ["scraped", "filtered", "scored", "applied", "needsAnswer", "links", "reapplied"]) {
+        const v = Number(counts?.[k]);
+        if (Number.isFinite(v) && v >= 0) clean[k] = Math.min(100000, Math.round(v));
+      }
+      await q(
+        "INSERT INTO run_stats (run_id, counts, at) VALUES ($1,$2,$3)\n         ON CONFLICT (run_id) DO UPDATE SET counts = EXCLUDED.counts, at = EXCLUDED.at",
+        [id.slice(0, 60), JSON.stringify(clean), Date.now()],
+      );
+      return { ok: true };
+    },
+
+    async listRunStats(limit = 50) {
+      const { rows } = await q("SELECT run_id, counts, at FROM run_stats ORDER BY at DESC LIMIT $1", [Math.max(1, Math.min(200, Number(limit) || 50))]);
+      return rows.map((r) => ({ runId: r.run_id, counts: r.counts || {}, at: Number(r.at) }));
+    },
+
+    /** The pre-score drop ledger, paginated, optionally by reason. */
+    async listDrops(accountId, { reason = "", offset = 0, limit = 20 } = {}) {
+      const a = checkAccount(accountId);
+      const lim = Math.max(1, Math.min(100, Number(limit) || 20));
+      const off = Math.max(0, Number(offset) || 0);
+      const { rows } = reason
+        ? await q("SELECT job_id, reason, at FROM targeting_drops WHERE account_id = $1 AND reason = $2 ORDER BY at DESC LIMIT $3 OFFSET $4", [a, String(reason).slice(0, 60), lim, off])
+        : await q("SELECT job_id, reason, at FROM targeting_drops WHERE account_id = $1 ORDER BY at DESC LIMIT $2 OFFSET $3", [a, lim, off]);
+      const totalRes = reason
+        ? await q("SELECT count(*)::int AS n FROM targeting_drops WHERE account_id = $1 AND reason = $2", [a, String(reason).slice(0, 60)])
+        : await q("SELECT count(*)::int AS n FROM targeting_drops WHERE account_id = $1", [a]);
+      return {
+        drops: rows.map((r) => ({ jobId: r.job_id, reason: r.reason, at: Number(r.at) })),
+        total: totalRes.rows[0]?.n || 0,
+      };
+    },
+
     /** One row per distinct dropped posting; repeats are free. */
     async addTargetingDrop(accountId, jobId, reason) {
       const a = checkAccount(accountId);

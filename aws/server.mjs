@@ -43,7 +43,7 @@ try {
   }
 } catch { /* no .env — production brings its own env */ }
 
-const ACCOUNT_RE = /^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor|scrape|apply|applied|push|telegram|targeting|links|queue|applications)(\/|$)/;
+const ACCOUNT_RE = /^\/api\/(auth|sync|resumes|match|company-suggestions|apply-profile|notifications|tailor|scrape|apply|applied|push|telegram|targeting|links|queue|applications|runs)(\/|$)/;
 const ANALYTICS = new Set(["/click", "/filter", "/like", "/feedback", "/stats", "/counts"]);
 
 // Friendly page routes: /pipeline serves the tracker, /audit the transparency
