@@ -139,7 +139,12 @@ function serveStatic(req, res) {
     res.writeHead(400).end("Bad request");
     return;
   }
-  const full = path.join(SITE, urlPath === "/" ? "index.html" : urlPath);
+  // Friendly routes and retired paths, matching aws/server.mjs.
+  const PAGE_ROUTES = { "/home-feed": "dashboard.html", "/pipeline": "applied.html", "/audit": "auto-applied.html", "/targeting": "targeting.html", "/admin": "admin.html" };
+  const PAGE_REDIRECTS = { "/dashboard": "/home-feed", "/applied": "/pipeline", "/auto-applied": "/audit" };
+  if (PAGE_REDIRECTS[urlPath]) { res.writeHead(302, { location: PAGE_REDIRECTS[urlPath] }).end(); return; }
+  const routed = PAGE_ROUTES[urlPath];
+  const full = path.join(SITE, routed || (urlPath === "/" ? "index.html" : urlPath));
   if (!full.startsWith(SITE + path.sep)) {
     res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
     return;

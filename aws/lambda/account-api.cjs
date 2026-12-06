@@ -3,6 +3,7 @@ const { createStore, poolFromEnv } = require('./match-store.cjs');
 const { createAccountStore } = require('./account-store.cjs');
 const { createUsageStore, isUnlimited } = require('./usage-store.cjs');
 const { verifySupabaseToken } = require('./supabase-id.cjs');
+const Targeting = require('../../shared/targeting');
 const { createFileStore, readUpload, keyFor } = require('./file-store.cjs');
 const { createStore: createApplyStore, poolFromEnv: poolFromEnvApply } = require('./apply-store.cjs');
 const tailor = require('../../shared/tailor');
@@ -12,7 +13,7 @@ const { sendPush } = require('./web-push.cjs');
 const { toPlainText } = require('../../shared/description');
 const jev = require('../../shared/jev');
 
-function createAccountApi({ getDescription, env = process.env }) {
+function createAccountApi({ getDescription, env = process.env, dispatchWorkflow = null }) {
   const jobDescription = getDescription;
   const MAX_BODY = 256 * 1024;
   // A resume upload carries its original file, base64, up to 4 MB (file-store.cjs);
@@ -193,6 +194,7 @@ function createAccountApi({ getDescription, env = process.env }) {
         const savedApp = await applyStore().upsertApplication(targetAccount, {
           url: b.url,
           jobId: b.jobId || b.id,
+          source: b.source === "manual-link" ? "manual-link" : "scraped",
           title: b.title,
           company: b.company,
           ats: b.ats,
@@ -228,6 +230,18 @@ function createAccountApi({ getDescription, env = process.env }) {
           }).catch(() => {});
         }
       }
+      // Complete the manual link this outcome belongs to, if any.
+      if (b?.linkId) {
+        const linkStatus = b.status === "submitted" ? "applied"
+          : b.status === "needs_review" ? "needs-answer"
+          : b.status === "error" ? "failed" : null;
+        if (linkStatus) {
+          await applyStore().updateLink(targetAccount, b.linkId, {
+            status: linkStatus,
+            resultApplicationId: application ? application.id : null,
+          }).catch(() => {});
+        }
+      }
       return [200, { ok: true, accountId: targetAccount, application, notification }];
     }
 
@@ -244,6 +258,64 @@ function createAccountApi({ getDescription, env = process.env }) {
       const b = await readBody(req);
       const saved = await applyStore().putAnswers(b?.answers);
       return [200, { ok: true, saved: saved.saved }];
+    }
+
+    // ---- targeting: the owner's standing rules for the runner (shared/targeting.js) ----
+    if (route === "/api/targeting") {
+      // The scheduled runner reads the owner's targeting with the admin key; the
+      // dashboard reads and writes it with the owner session.
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      const allowed = isAdmin || (sessionAccount && sessionAccount.isAdmin);
+      if (!allowed) throw httpError(401, "Sign in with the owner account to manage targeting.");
+      const owners = await applyStore().listOwnerAccountIds();
+      const ownerId = (sessionAccount && sessionAccount.isAdmin) ? sessionAccount.id : owners[0];
+      if (!ownerId) return [200, { targeting: Targeting.normalizeTargeting(null), owners: [] }];
+      if (m === "GET") return [200, { targeting: await applyStore().getTargeting(ownerId), ownerAccountId: ownerId }];
+      if (m !== "PUT") return [405, { error: "Use GET or PUT." }, { allow: "GET, PUT" }];
+      const b = await readBody(req);
+      const saved = await applyStore().putTargeting(ownerId, b?.targeting ?? b);
+      return [200, { targeting: saved }];
+    }
+
+    // ---- manual links: URLs the owner pasted; the runner applies to them directly ----
+    if (route === "/api/links/queued" && m === "GET") {
+      if (!isAdmin) throw httpError(401, "Admin key required.");
+      return [200, { links: await applyStore().listQueuedLinks() }];
+    }
+    if (route === "/api/links/apply-now" && m === "POST") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
+      const b = await readBody(req);
+      const linkId = String(b?.id || query.get("id") || "");
+      const links = await applyStore().listLinks(sessionAccount ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0]);
+      const link = links.find((l) => l.id === linkId);
+      if (!link) throw httpError(404, "No such link.");
+      if (!dispatchWorkflow) throw httpError(503, "Workflow dispatch is not wired on this deployment.");
+      await applyStore().updateLink(link.accountId || sessionAccount.id, link.id, { status: "applying", lastAttemptAt: Date.now() });
+      // No per-link input needed: the dispatched run picks up every queued link.
+      const err = await dispatchWorkflow("auto-apply.yml", { ref: "main" });
+      if (err) {
+        await applyStore().updateLink(link.accountId || sessionAccount.id, link.id, { status: "failed" }).catch(() => {});
+        return [err[0], err[1], {}];
+      }
+      return [202, { ok: true, queued: true, link }];
+    }
+    if (route === "/api/links") {
+      const sessionAccount = await accountStore().fromSession(sessionToken(req));
+      if (!isAdmin && !(sessionAccount && sessionAccount.isAdmin)) throw httpError(401, "Sign in with the owner account.");
+      const accountId = sessionAccount ? sessionAccount.id : (await applyStore().listOwnerAccountIds())[0];
+      if (m === "GET") return [200, { links: await applyStore().listLinks(accountId) }];
+      if (m === "POST") {
+        const b = await readBody(req);
+        const link = await applyStore().createLink(accountId, b);
+        return [201, { link }];
+      }
+      if (m === "DELETE") {
+        const id = query.get("id");
+        if (!id) throw httpError(400, "A link id is required.");
+        return [200, await applyStore().deleteLink(accountId, id)];
+      }
+      return [405, { error: "Use GET, POST or DELETE." }, { allow: "GET, POST, DELETE" }];
     }
 
     // Applications tracker: works both with a signed-in Google account and with admin key.

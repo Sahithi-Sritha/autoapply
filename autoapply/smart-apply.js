@@ -18,6 +18,7 @@ const ROOT = path.resolve(__dirname, "..");
 const jev = require(path.join(ROOT, "shared", "jev"));
 const tailor = require(path.join(ROOT, "shared", "tailor"));
 const { toPlainText } = require(path.join(ROOT, "shared", "description"));
+const Targeting = require(path.join(ROOT, "shared", "targeting"));
 const { renderPdf } = require(path.join(ROOT, "aws", "lambda", "pdf.cjs"));
 
 const SEEN_FILE = path.join(__dirname, "data", "seen_jobs.json");
@@ -43,8 +44,32 @@ function evaluateEligibility(assessment, minScore = 80) {
   return { eligible: true, score, reason: "ok" };
 }
 
+function apiBase(env = process.env) {
+  return (env.SITE_API_URL || env.SITE_ORIGIN || "https://find-jobs-w2do.onrender.com").replace(/\/+$/, "");
+}
+
+async function fetchTargeting(env = process.env) {
+  const res = await fetch(`${apiBase(env)}/api/targeting`, {
+    headers: { "x-admin-key": env.SCRAPE_ADMIN_KEY || "" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = await res.json();
+  return Targeting.normalizeTargeting(body?.targeting);
+}
+
+async function fetchQueuedLinks(env = process.env) {
+  const res = await fetch(`${apiBase(env)}/api/links/queued`, {
+    headers: { "x-admin-key": env.SCRAPE_ADMIN_KEY || "" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = await res.json();
+  return body?.links || [];
+}
+
 async function recordOutcome(payload, env = process.env) {
-  const base = (env.SITE_API_URL || env.SITE_ORIGIN || "https://find-jobs-w2do.onrender.com").replace(/\/+$/, "");
+  const base = apiBase(env);
   const key = env.SCRAPE_ADMIN_KEY || "";
   if (!base || !key) return { recorded: false, reason: "unconfigured" };
   try {
@@ -82,6 +107,8 @@ async function processCandidate({
   mode,
   resumeText,
   minScore,
+  source = "scraped",
+  linkId = null,
   deps = {},
 }) {
   const assessFn = deps.assess || ((r, j) => jev.assess(r, j));
@@ -110,6 +137,8 @@ async function processCandidate({
         recordApplication: false,
         url: job.url,
         jobId: job.id,
+        source,
+        linkId,
         notification: {
           kind: "fit_warning",
           jobId: job.id,
@@ -152,6 +181,8 @@ async function processCandidate({
   const recorded = await recordFn({
     recordApplication: result.status === "submitted" || result.status === "needs_review",
     url: job.url,
+    source,
+    linkId,
     title: result.title || job.title,
     company: result.company || job.company_name,
     ats: job.ats,
@@ -195,9 +226,25 @@ async function main() {
     const seen = loadSeenSet();
     let submitted = 0;
     let scored = 0;
+    let dropped = 0;
+
+    // The owner's standing rules, fetched fresh every run so dashboard changes apply
+    // to the very next tick.
+    let targeting = null;
+    try { targeting = await fetchTargeting(); } catch (err) { console.warn(`[warn] targeting unavailable, running unfiltered: ${err.message}`); }
 
     for (const job of data.candidates || []) {
       if (data.mode !== "single" && (submitted >= data.maxApps || scored >= MAX_SCORE_PER_RUN)) break;
+      // The pre-score gate: drops a posting before any paid scoring call.
+      if (data.mode !== "single" && targeting) {
+        const gate = Targeting.filterPosting({ title: job.title, location: job.location, remote: job.remote, description: job.html || job.description || "" }, targeting);
+        if (!gate.pass) {
+          dropped++;
+          console.log(`[filtered] ${gate.reason} — ${job.id || job.url}`);
+          if (job.id) seen.add(job.id);
+          continue;
+        }
+      }
       scored++;
       try {
         const outcome = await processCandidate({
@@ -215,7 +262,33 @@ async function main() {
       }
     }
     saveSeenSet(seen);
-    console.log(`Smart auto-apply finished: ${submitted} submitted, ${scored} evaluated.`);
+
+    // Owner-pasted links: applied directly, no pre-score filter, same tailoring and
+    // saved answers. Their outcome completes the link so the dashboard shows it.
+    let linksDone = 0;
+    if (data.mode !== "single") {
+      const links = await fetchQueuedLinks().catch((err) => { console.warn(`[warn] queued links unavailable: ${err.message}`); return []; });
+      for (const link of links) {
+        if (submitted >= (data.maxApps || 0) + 5) break;
+        try {
+          const outcome = await processCandidate({
+            job: { id: null, url: link.url, title: link.role || "", company_name: link.company || "", html: "" },
+            mode: "single",
+            source: "manual-link",
+            linkId: link.id,
+            resumeText: data.resumeText,
+            minScore: data.minScore || 80,
+          });
+          linksDone++;
+          if (outcome.action === "submitted") submitted++;
+          console.log(`[manual-link:${outcome.action}] ${link.company || ""} - ${link.url}`);
+        } catch (err) {
+          console.error(`[error] manual link ${link.url}: ${err.message}`);
+          await recordOutcome({ recordApplication: false, url: link.url, source: "manual-link", linkId: link.id, status: "error", detail: err.message }).catch(() => {});
+        }
+      }
+    }
+    console.log(`Smart auto-apply finished: ${submitted} submitted, ${scored} evaluated, ${dropped} filtered by targeting, ${linksDone} manual links processed.`);
   } finally {
     try { fs.unlinkSync(tmpPayload); } catch { /* ignore */ }
   }

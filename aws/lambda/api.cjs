@@ -266,7 +266,7 @@ async function getDescription(jobId) {
   const html = entry.data[jobId] || '';
   return { html, hash: html ? crypto.createHash('sha256').update(html).digest('hex').slice(0, 32) : null };
 }
-const api = createAccountApi({ getDescription });
+const api = createAccountApi({ getDescription, dispatchWorkflow });
 
 function response(statusCode, body, extra = {}) {
   if (Buffer.isBuffer(body)) {

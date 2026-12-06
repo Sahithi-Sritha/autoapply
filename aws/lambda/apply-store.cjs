@@ -7,6 +7,7 @@
 const crypto = require("crypto");
 const { Pool } = require("pg");
 const appliedJobs = require("../../shared/applied");
+const Targeting = require("../../shared/targeting");
 
 const JOB_ID_RE = /^[\w.:-]{1,300}$/;
 const MAX_KEYWORDS = 40;
@@ -26,6 +27,14 @@ const checkJob = (id) => {
   if (typeof id !== "string" || !JOB_ID_RE.test(id)) throw fail(400, "A valid job is required.");
   return id;
 };
+
+const textOrNull = (v, limit) => (typeof v === "string" && v.trim() ? v.trim().slice(0, limit) : null);
+const linkRow = (r) => ({
+  id: r.id, url: r.url, company: r.company || "", role: r.role || "", note: r.note || "",
+  status: r.status || "queued", addedAt: r.added_at ? new Date(Number(r.added_at)).toISOString() : null,
+  lastAttemptAt: r.last_attempt_at ? new Date(Number(r.last_attempt_at)).toISOString() : null,
+  resultApplicationId: r.result_application_id || null,
+});
 
 function poolFromEnv(env = process.env) {
   return new Pool({
@@ -248,6 +257,7 @@ function createStore(pool) {
         id: r.id,
         url: r.url,
         jobId: r.job_id || null,
+        source: r.source === "manual-link" ? "manual-link" : "scraped",
         title: r.title || "",
         company: r.company || "",
         ats: r.ats || null,
@@ -281,12 +291,13 @@ function createStore(pool) {
       const rec = res.record;
       await q(
         `INSERT INTO applications (
-           account_id, id, job_id, url, title, company, ats, status, rejected_at_stage,
+           account_id, id, job_id, source, url, title, company, ats, status, rejected_at_stage,
            match_score, tailored_keywords, note, resume, filled, questions,
            applied_at, updated_at, history
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
          ON CONFLICT (account_id, id) DO UPDATE SET
            url=EXCLUDED.url, job_id=COALESCE(EXCLUDED.job_id, applications.job_id),
+           source=EXCLUDED.source,
            title=EXCLUDED.title, company=EXCLUDED.company, ats=EXCLUDED.ats,
            status=EXCLUDED.status, rejected_at_stage=EXCLUDED.rejected_at_stage,
            match_score=EXCLUDED.match_score, tailored_keywords=EXCLUDED.tailored_keywords,
@@ -294,7 +305,7 @@ function createStore(pool) {
            questions=EXCLUDED.questions, applied_at=EXCLUDED.applied_at,
            updated_at=EXCLUDED.updated_at, history=EXCLUDED.history`,
         [
-          a, rec.id, rec.jobId || null, rec.url, rec.title || null, rec.company || null, rec.ats || null,
+          a, rec.id, rec.jobId || null, rec.source || "scraped", rec.url, rec.title || null, rec.company || null, rec.ats || null,
           rec.status, rec.rejectedAtStage || null, rec.matchScore, JSON.stringify(rec.tailoredKeywords || []),
           rec.note || null, rec.resume || null, JSON.stringify(rec.filled || []),
           JSON.stringify(rec.questions || []),
@@ -340,6 +351,69 @@ function createStore(pool) {
     async listOwnerAccountIds() {
       const { rows } = await q("SELECT id FROM accounts WHERE is_admin");
       return rows.map((r) => r.id);
+    },
+
+    // ---- targeting (the owner's standing rules; shared/targeting.js shapes it) ----
+    async getTargeting(accountId) {
+      const a = checkAccount(accountId);
+      const { rows } = await q("SELECT config FROM targeting WHERE account_id = $1", [a]);
+      return Targeting.normalizeTargeting(rows.length ? rows[0].config : null);
+    },
+
+    async putTargeting(accountId, config) {
+      const a = checkAccount(accountId);
+      const clean = Targeting.normalizeTargeting(config);
+      await q(
+        "INSERT INTO targeting (account_id, config, updated_at) VALUES ($1,$2,$3)\n         ON CONFLICT (account_id) DO UPDATE SET config = EXCLUDED.config, updated_at = EXCLUDED.updated_at",
+        [a, JSON.stringify(clean), Date.now()],
+      );
+      return clean;
+    },
+
+    // ---- manual links (owner-pasted URLs the runner applies to directly) -----------
+    async listLinks(accountId) {
+      const a = checkAccount(accountId);
+      const { rows } = await q(
+        "SELECT id, url, company, role, note, status, added_at, last_attempt_at, result_application_id\n         FROM manual_links WHERE account_id = $1 ORDER BY added_at DESC LIMIT 200", [a]);
+      return rows.map(linkRow);
+    },
+
+    async createLink(accountId, input) {
+      const a = checkAccount(accountId);
+      const url = appliedJobs.cleanUrl(input?.url) || String(input?.url || "").trim();
+      if (!/^https?:\/\//i.test(url)) throw fail(400, "A posting URL is required.");
+      const id = newId("l_");
+      await q(
+        "INSERT INTO manual_links (account_id, id, url, company, role, note, status, added_at)\n         VALUES ($1,$2,$3,$4,$5,$6,'queued',$7)",
+        [a, id, url, textOrNull(input?.company, 200), textOrNull(input?.role, 300), textOrNull(input?.note, 2000), Date.now()],
+      );
+      return (await this.listLinks(a)).find((l) => l.id === id);
+    },
+
+    async deleteLink(accountId, id) {
+      const a = checkAccount(accountId);
+      const { rowCount } = await q("DELETE FROM manual_links WHERE account_id = $1 AND id = $2", [a, String(id || "")]);
+      if (!rowCount) throw fail(404, "No such link.");
+      return { ok: true };
+    },
+
+    /** Every owner link still waiting for the runner, across all owner accounts. */
+    async listQueuedLinks() {
+      const { rows } = await q(
+        "SELECT l.id, l.account_id, l.url, l.company, l.role, l.note FROM manual_links l\n         JOIN accounts acc ON acc.id = l.account_id AND acc.is_admin\n         WHERE l.status = 'queued' ORDER BY l.added_at ASC LIMIT 20");
+      return rows.map((r) => ({ id: r.id, accountId: r.account_id, url: r.url, company: r.company, role: r.role, note: r.note }));
+    },
+
+    async updateLink(accountId, id, patch) {
+      const a = checkAccount(accountId);
+      const status = ["queued", "applying", "applied", "needs-answer", "failed"].includes(patch?.status) ? patch.status : null;
+      if (!status) throw fail(400, "Unknown link status.");
+      const { rowCount } = await q(
+        "UPDATE manual_links SET status = $3, last_attempt_at = $4,\n           result_application_id = COALESCE($5, result_application_id)\n         WHERE account_id = $1 AND id = $2",
+        [a, String(id || ""), status, Date.now(), patch.resultApplicationId || null],
+      );
+      if (!rowCount) throw fail(404, "No such link.");
+      return (await this.listLinks(a)).find((l) => l.id === String(id));
     },
 
     // ---- web push subscriptions -------------------------------------------

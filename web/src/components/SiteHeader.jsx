@@ -108,13 +108,11 @@ export default function SiteHeader({ active = null, country = null, account = tr
   const jobs = listHref(country);
   const nav = [
     { key: "jobs", href: jobs, label: "Jobs" },
-    { key: "in", href: "in.html", label: "India Jobs" },
-    { key: "investors", href: "firms.html", label: "Investors" },
-    { key: "dashboard", href: "dashboard.html", label: "Dashboard" },
-    { key: "auto-applied", href: "auto-applied.html", label: "Auto-Applied" },
-    { key: "applied", href: "applied.html", label: "Applied" },
+    { key: "home-feed", href: "home-feed", label: "Home Feed" },
+    { key: "targeting", href: "targeting", label: "Targeting" },
+    { key: "pipeline", href: "pipeline", label: "Pipeline" },
+    { key: "audit", href: "audit", label: "Audit" },
     { key: "about", href: "about.html", label: "About" },
-    { key: "admin", href: "admin.html", label: "Admin" },
   ];
   const current = (key) => (key === active ? "page" : undefined);
 
@@ -143,6 +141,9 @@ export default function SiteHeader({ active = null, country = null, account = tr
         </nav>
 
         <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
+          <Button asChild variant="ghost" size="icon-sm" aria-label="Admin settings" className="hidden lg:inline-flex">
+            <a href="admin.html"><Settings2Icon aria-hidden="true" /></a>
+          </Button>
           {counter ? <Counter className="mr-2 hidden xl:inline-flex" /> : null}
           <RefreshSite className="hidden lg:inline-flex" />
           <Feedback />

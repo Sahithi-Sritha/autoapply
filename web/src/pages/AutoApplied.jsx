@@ -69,7 +69,7 @@ export default function AutoApplied() {
 
   return (
     <>
-      <SiteHeader active="auto-applied" country={null} counter={false} />
+      <SiteHeader active="audit" country={null} counter={false} />
       <div className={CONTAINER}>
         <div className="mx-auto max-w-4xl pt-6 pb-4 sm:pt-10 md:pt-14">
           <header>

@@ -352,7 +352,7 @@ export default function Dashboard() {
 
   return (
     <>
-      <SiteHeader active="dashboard" country={null} counter={false} />
+      <SiteHeader active="home-feed" country={null} counter={false} />
       <div className={CONTAINER}>
         <div className="mx-auto max-w-4xl pt-6 pb-4 sm:pt-10 md:pt-14">
           <header>

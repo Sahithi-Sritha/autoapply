@@ -344,6 +344,7 @@ CREATE TABLE IF NOT EXISTS applications (
   account_id        TEXT NOT NULL,
   id                TEXT NOT NULL,
   job_id            TEXT,                   -- the site's job id, when the apply came from a posting on the site
+  source            TEXT NOT NULL DEFAULT 'scraped', -- 'scraped' (found by the runner) or 'manual-link' (owner pasted a URL)
   url               TEXT NOT NULL,
   title             TEXT,
   company           TEXT,
@@ -371,6 +372,31 @@ CREATE TABLE IF NOT EXISTS apply_answers (
   answer     TEXT NOT NULL,
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
+);
+
+-- The owner's standing rules for the runner: score threshold, role include/exclude
+-- patterns, the experience ceiling, hard gates and the saved answers. One row per
+-- owner account; the config is a single JSON document (shared/targeting.js shapes it).
+CREATE TABLE IF NOT EXISTS targeting (
+  account_id TEXT PRIMARY KEY,
+  config     JSONB NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+-- Links the owner pasted by hand: the runner applies to these directly each cycle,
+-- skipping the pre-score filter but still tailoring and using the saved answers.
+CREATE TABLE IF NOT EXISTS manual_links (
+  account_id            TEXT NOT NULL,
+  id                    TEXT NOT NULL,
+  url                   TEXT NOT NULL,
+  company               TEXT,
+  role                  TEXT,
+  note                  TEXT,
+  status                TEXT NOT NULL DEFAULT 'queued', -- queued|applying|applied|needs-answer|failed
+  added_at              BIGINT NOT NULL,
+  last_attempt_at       BIGINT,
+  result_application_id TEXT,
+  PRIMARY KEY (account_id, id)
 );
 
 -- Web Push subscriptions for PWA mobile/desktop notifications.
