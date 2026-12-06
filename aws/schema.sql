@@ -141,10 +141,11 @@ CREATE TABLE IF NOT EXISTS resume_matches (
 -- that join, without rewriting the rows. Résumés move to the account outright.
 CREATE TABLE IF NOT EXISTS accounts (
   id            TEXT PRIMARY KEY,         -- random, issued by the server
-  google_sub    TEXT NOT NULL UNIQUE,
+  google_sub    TEXT NOT NULL UNIQUE,     -- the identity provider's stable user id (Supabase Auth)
   email         TEXT NOT NULL,
   name          TEXT,
   picture       TEXT,
+  is_admin      BOOLEAN NOT NULL DEFAULT false, -- the first account is the site's owner: runs scrapes and auto-apply without the admin key
   created_at    BIGINT NOT NULL,
   last_login_at BIGINT NOT NULL
 );

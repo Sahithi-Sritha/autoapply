@@ -200,7 +200,8 @@ async function handleOpsRoute(method, rawPath, headers, rawBody, env = process.e
   if (rawPath === '/api/scrape') {
     if (method === 'GET') return [200, await scrapeStatus(env), cors];
     if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'GET, POST', ...cors }];
-    const denied = checkAdmin(headers, env);
+    let denied = checkAdmin(headers, env);
+    if (denied && await api.isOwnerSession({ headers })) denied = null;
     if (denied) return [denied[0], denied[1], cors];
     const since = Date.now() - lastDispatchAt;
     if (since < DISPATCH_COOLDOWN_MS) {
@@ -213,7 +214,8 @@ async function handleOpsRoute(method, rawPath, headers, rawBody, env = process.e
   }
   if (rawPath === '/api/apply') {
     if (method !== 'POST') return [405, { error: 'Method not allowed.' }, { allow: 'POST', ...cors }];
-    const denied = checkAdmin(headers, env);
+    let denied = checkAdmin(headers, env);
+    if (denied && await api.isOwnerSession({ headers })) denied = null;
     if (denied) return [denied[0], denied[1], cors];
     let body = null;
     try { body = JSON.parse(rawBody || '{}'); } catch { body = null; }

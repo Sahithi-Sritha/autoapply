@@ -24,7 +24,7 @@ const hash = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const newId = (prefix) => prefix + crypto.randomBytes(12).toString("base64url");
 
 function publicAccount(row) {
-  return { id: row.id, email: row.email, name: row.name, picture: row.picture };
+  return { id: row.id, email: row.email, name: row.name, picture: row.picture, isAdmin: !!row.is_admin };
 }
 
 // { job_id: ts } from a request, keeping only well-formed entries.
@@ -135,9 +135,11 @@ function createAccountStore(pool) {
         let account;
         const firstSignIn = !found.rows.length;
         if (firstSignIn) {
+          // The first account ever is the site's owner: it runs scrapes and auto-apply
+          // under its session, no admin key needed. Every account after that is a visitor.
           account = (await q(client,
-            `INSERT INTO accounts (id, google_sub, email, name, picture, created_at, last_login_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING *`,
+            `INSERT INTO accounts (id, google_sub, email, name, picture, created_at, last_login_at, is_admin)
+             VALUES ($1, $2, $3, $4, $5, $6, $6, NOT EXISTS (SELECT 1 FROM accounts WHERE is_admin)) RETURNING *`,
             [newId("a_"), claims.sub, claims.email, claims.name, claims.picture, now])).rows[0];
         } else {
           account = (await q(client,

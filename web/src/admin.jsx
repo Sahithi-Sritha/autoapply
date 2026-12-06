@@ -57,8 +57,14 @@ function RunRow({ run }) {
 export default function Admin() {
   const [status, setStatus] = useState(null); // { configured, runs, error?, local?, running?, lastScrapedAt?, roles?, log?, data? }
   const [key, setKey] = useState(() => { try { return localStorage.getItem(KEY_STORE) || ""; } catch { return ""; } });
+  const [owner, setOwner] = useState(false); // signed in as the owner account: no key needed
   const [dispatching, setDispatching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    // The signed-in owner runs everything without the admin key.
+    fetch("api/auth/me", { cache: "no-store" }).then((r) => r.json()).then((d) => setOwner(!!d?.account?.isAdmin)).catch(() => {});
+  }, []);
 
   const load = async () => {
     try {
@@ -93,13 +99,14 @@ export default function Admin() {
   }, [status]);
 
   const scrapeNow = async () => {
-    if (!key) { toast.error("Enter the admin key first."); return; }
+    if (!key && !owner) { toast.error("Sign in with the owner account, or enter the admin key."); return; }
     setDispatching(true);
     try {
-      let r = await fetch("api/scrape", { method: "POST", headers: { "x-admin-key": key } });
+      const headers = key ? { "x-admin-key": key } : {};
+      let r = await fetch("api/scrape", { method: "POST", headers });
       let body = await r.json().catch(() => null);
       if (!r.ok && (r.status === 403 || r.status === 404 || r.status === 405) && !body?.error && ENDPOINT) {
-        r = await fetch(`${ENDPOINT}/api/scrape`, { method: "POST", headers: { "x-admin-key": key } });
+        r = await fetch(`${ENDPOINT}/api/scrape`, { method: "POST", headers });
         body = await r.json().catch(() => null);
       }
       body = body || {};

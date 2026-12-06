@@ -417,6 +417,16 @@ function createAccountApi({ getDescription, env = process.env }) {
     throw httpError(404, "Not found.");
   }
 
-  return { handle: handleAccountApi, migrate: (sql) => db().query(sql), close: () => pool?.end() };
+  /** Whether this request's session cookie belongs to an owner account (is_admin):
+   *  the operator paths (scrape, auto-apply) accept the signed-in owner instead of
+   *  demanding the admin key on every click. */
+  async function isOwnerSession(req) {
+    try {
+      const account = await accountStore().fromSession(sessionToken(req));
+      return !!(account && account.is_admin);
+    } catch { return false; }
+  }
+
+  return { handle: handleAccountApi, isOwnerSession, migrate: (sql) => db().query(sql), close: () => pool?.end() };
 }
 module.exports = { createAccountApi };
